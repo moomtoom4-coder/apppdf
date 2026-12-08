@@ -1,7 +1,10 @@
 import React, { Component, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+registerSW({ immediate: true });
 
 // Polyfill Promise.withResolvers for older browsers (needed by pdfjs-dist)
 if (typeof Promise !== 'undefined' && typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !== 'function') {

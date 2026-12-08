@@ -8,6 +8,7 @@ import { FileImage, FolderCheck, Images, Minimize2, Moon, Sun } from 'lucide-rea
 import { CompressPdfTab } from './components/CompressPdfTab';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
 import { PdfToImageTab } from './components/PdfToImageTab';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SavedFilesTab } from './components/SavedFilesTab';
 import { ToastContainer } from './components/ToastContainer';
 import { SavedFileRecord, TabId, ToastItem, ToastType } from './types';
@@ -126,9 +127,16 @@ export default function App() {
       {/* Top Bar Contract: Brand — Workspace Navigation — Night Mode Toggle */}
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-            PDF &amp; Image Studio
+          {/* Zone 1: Brand Logo & Wordmark */}
+          <span className="inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+            <img
+              src="./icon.svg"
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg shrink-0"
+            />
+            <span>PDF &amp; Image Studio</span>
           </span>
 
           {/* Zone 2: Desktop Segmented Navigation */}
@@ -183,6 +191,7 @@ export default function App() {
 
       {/* Main Studio Workspace */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
+        <PWAInstallButton />
         <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
           <ImageToPdfTab
             onNotify={handleNotify}
