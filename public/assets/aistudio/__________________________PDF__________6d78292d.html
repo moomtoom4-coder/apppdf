@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>កម្មវិធីគ្រប់គ្រង PDF និង រូបភាព (PDF & Image Studio)</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Kantumruy Pro & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- PDF.js (សម្រាប់អាន និងបំប្លែង PDF ទៅជារូបភាព) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- pdf-lib (សម្រាប់បង្កើត PDF ពីរូបភាព និងបង្រួមទំហំ) -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    
+    <!-- JSZip (សម្រាប់ទាញយករូបភាពច្រើនសន្លឹកជា ZIP) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Kantumruy Pro"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        primary: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Kantumruy Pro', 'Inter', sans-serif;
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .drop-zone-active {
+            border-color: #2563eb !important;
+            background-color: #eff6ff !important;
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* Safe area for mobile bottom bar */
+        .pb-safe {
+            padding-bottom: env(safe-area-inset-bottom, 0.5rem);
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col pb-24 sm:pb-8">
+
+    <!-- Header / Navbar (កែសម្រួលឱ្យស្អាត មិនចង្អៀតលើទូរស័ព្ទ) -->
+    <header class="bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-sm">
+                    <i class="fa-solid fa-file-pdf text-base sm:text-lg"></i>
+                </div>
+                <div class="truncate">
+                    <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight truncate">PDF & Image Studio</h1>
+                    <p class="text-[11px] sm:text-xs text-slate-500 truncate">បំប្លែង និងបង្រួមឯកសារដោយសុវត្ថិភាព</p>
+                </div>
+            </div>
+            <div class="shrink-0 flex items-center gap-1.5 text-[11px] sm:text-xs font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-full border border-emerald-200/80">
+                <i class="fa-solid fa-shield-halved text-emerald-600"></i>
+                <span class="hidden xs:inline sm:inline">សុវត្ថិភាព 100%</span>
+                <span class="xs:hidden sm:hidden">Offline</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-grow max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8">
+        
+        <!-- Notification Banner / Toast Container -->
+        <div id="toast-container" class="fixed top-16 sm:top-auto sm:bottom-5 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-50 flex flex-col gap-2 max-w-[92vw] sm:max-w-sm w-full pointer-events-none"></div>
+
+        <!-- Desktop Navigation Tabs (បង្ហាញតែលើអេក្រង់ធំ Tablet/PC) -->
+        <div class="hidden sm:grid grid-cols-3 gap-2.5 bg-white p-1.5 rounded-2xl shadow-xs border border-slate-200 mb-6">
+            <button onclick="switchTab('img2pdf')" id="tab-desktop-img2pdf" class="tab-desktop-btn flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl font-semibold text-sm transition-all duration-200 bg-blue-600 text-white shadow-sm">
+                <i class="fa-solid fa-images text-base"></i>
+                <span>រូបភាព ទៅ PDF</span>
+            </button>
+            <button onclick="switchTab('pdf2img')" id="tab-desktop-pdf2img" class="tab-desktop-btn flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl font-semibold text-sm transition-all duration-200 text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-file-image text-base"></i>
+                <span>PDF ទៅ រូបភាព</span>
+            </button>
+            <button onclick="switchTab('compress')" id="tab-desktop-compress" class="tab-desktop-btn flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl font-semibold text-sm transition-all duration-200 text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-compress text-base"></i>
+                <span>បង្រួមទំហំ PDF</span>
+            </button>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 1: IMAGE TO PDF (ប្តូរពីរូបភាពទៅ PDF)                 -->
+        <!-- ========================================================= -->
+        <section id="section-img2pdf" class="tab-section space-y-5">
+            <div class="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-4 sm:p-8">
+                <div class="text-center max-w-xl mx-auto mb-5 sm:mb-6">
+                    <div class="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-50 text-blue-600 mb-2.5 sm:hidden">
+                        <i class="fa-solid fa-images text-lg"></i>
+                    </div>
+                    <h2 class="text-lg sm:text-2xl font-bold text-slate-900 mb-1.5 leading-snug">ប្តូរពីរូបភាព ទៅជាឯកសារ PDF</h2>
+                    <p class="text-slate-500 text-xs sm:text-sm leading-relaxed">ជ្រើសរើសរូបភាព (JPG, PNG, WebP) ម្តងច្រើនសន្លឹក ដើម្បីរួមបញ្ចូលគ្នាជាឯកសារ PDF តែមួយ។</p>
+                </div>
+
+                <!-- Drop Zone -->
+                <div id="dropzone-img2pdf" onclick="document.getElementById('input-img2pdf').click()" class="border-2 border-dashed border-slate-300 rounded-2xl p-6 sm:p-12 text-center cursor-pointer hover:border-blue-500 active:scale-[0.99] hover:bg-blue-50/50 transition-all group">
+                    <input type="file" id="input-img2pdf" multiple accept="image/jpeg, image/png, image/webp" class="hidden">
+                    <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mx-auto mb-3 sm:mb-4 group-hover:scale-110 transition-transform">
+                        <i class="fa-solid fa-cloud-arrow-up text-xl sm:text-2xl"></i>
+                    </div>
+                    <p class="text-sm sm:text-lg font-semibold text-slate-700 mb-1">ចុចទីនេះ ដើម្បីជ្រើសរើសរូបភាព</p>
+                    <p class="text-xs text-slate-400">គាំទ្រឯកសារប្រភេទ JPG, PNG, WebP</p>
+                </div>
+
+                <!-- Settings & Preview Area -->
+                <div id="img2pdf-workspace" class="hidden mt-6 sm:mt-8 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-slate-50 p-3.5 sm:p-4 rounded-xl border border-slate-200">
+                        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-3">
+                            <div>
+                                <label class="block text-[11px] sm:text-xs font-medium text-slate-500 mb-1">ទំហំទំព័រ</label>
+                                <select id="pdf-page-size" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    <option value="fit">Auto Fit (តាមរូប)</option>
+                                    <option value="a4">ក្រដាស A4 បញ្ឈរ</option>
+                                    <option value="a4-landscape">ក្រដាស A4 ផ្តេក</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] sm:text-xs font-medium text-slate-500 mb-1">គែមសងខាង</label>
+                                <select id="pdf-margin" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    <option value="0">គ្មានគែម (0px)</option>
+                                    <option value="20">គែមតូច (20px)</option>
+                                    <option value="40">គែមមធ្យម (40px)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 sm:flex items-center gap-2 pt-1 sm:pt-0">
+                            <button onclick="document.getElementById('input-img2pdf').click()" class="px-3 py-2 text-xs sm:text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors flex items-center justify-center gap-1">
+                                <i class="fa-solid fa-plus"></i> បន្ថែមរូប
+                            </button>
+                            <button onclick="clearImg2Pdf()" class="px-3 py-2 text-xs sm:text-sm font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors flex items-center justify-center gap-1">
+                                <i class="fa-solid fa-trash-can"></i> សម្អាត
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Image Grid -->
+                    <div id="img2pdf-list" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4"></div>
+
+                    <!-- Convert Button -->
+                    <div class="pt-3 border-t border-slate-200 flex justify-end">
+                        <button onclick="convertImagesToPdf()" id="btn-convert-img2pdf" class="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm sm:text-base font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-file-export"></i>
+                            <span>បង្កើត និងទាញយក PDF</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TAB 2: PDF TO IMAGE (ប្តូរពី PDF ទៅរូបភាព)                 -->
+        <!-- ========================================================= -->
+        <section id="section-pdf2img" class="tab-section hidden space-y-5">
+            <div class="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-4 sm:p-8">
+                <div class="text-center max-w-xl mx-auto mb-5 sm:mb-6">
+                    <div class="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 mb-2.5 sm:hidden">
+                        <i class="fa-solid fa-file-image text-lg"></i>
+                    </div>
+                    <h2 class="text-lg sm:text-2xl font-bold text-slate-900 mb-1.5 leading-snug">ប្តូរពីឯកសារ PDF ទៅជារូបភាព</h2>
+                    <p class="text-slate-500 text-xs sm:text-sm leading-relaxed">បំប្លែងគ្រប់ទំព័រនៃឯកសារ PDF របស់អ្នកទៅជារូបភាព JPG ឬ PNG ដែលមានគុណភាពច្បាស់។</p>
+                </div>
+
+                <!-- Drop Zone -->
+                <div id="dropzone-pdf2img" onclick="document.getElementById('input-pdf2img').click()" class="border-2 border-dashed border-slate-300 rounded-2xl p-6 sm:p-12 text-center cursor-pointer hover:border-indigo-500 active:scale-[0.99] hover:bg-indigo-50/50 transition-all group">
+                    <input type="file" id="input-pdf2img" accept="application/pdf" class="hidden">
+                    <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto mb-3 sm:mb-4 group-hover:scale-110 transition-transform">
+                        <i class="fa-solid fa-file-pdf text-xl sm:text-2xl"></i>
+                    </div>
+                    <p class="text-sm sm:text-lg font-semibold text-slate-700 mb-1">ចុចទីនេះ ដើម្បីជ្រើសរើសឯកសារ PDF</p>
+                    <p class="text-xs text-slate-400">គាំទ្រឯកសារ .PDF គ្រប់ទំហំ</p>
+                </div>
+
+                <!-- Workspace -->
+                <div id="pdf2img-workspace" class="hidden mt-6 sm:mt-8 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 bg-slate-50 p-3.5 sm:p-4 rounded-xl border border-slate-200">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-10 h-10 shrink-0 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
+                                <i class="fa-solid fa-file-pdf text-lg"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <h3 id="pdf2img-filename" class="font-semibold text-slate-800 text-xs sm:text-sm truncate">document.pdf</h3>
+                                <p id="pdf2img-pagecount" class="text-[11px] sm:text-xs text-slate-500">ចំនួនទំព័រ៖ 0</p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:flex flex-wrap items-center gap-2">
+                            <select id="img-format" class="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="image/jpeg">ប្រភេទ JPG</option>
+                                <option value="image/png">ប្រភេទ PNG</option>
+                            </select>
+                            <select id="img-scale" class="bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <option value="1.5">ច្បាស់មធ្យម (1.5x)</option>
+                                <option value="2.0" selected>ច្បាស់ខ្ពស់ (2.0x HD)</option>
+                                <option value="3.0">ច្បាស់ខ្លាំង (3.0x)</option>
+                            </select>
+                            <button onclick="renderPdfToImages()" class="col-span-2 sm:col-span-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-xs transition-colors flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> បំប្លែងឡើងវិញ
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Progress Bar -->
+                    <div id="pdf2img-progress-container" class="hidden space-y-2">
+                        <div class="flex justify-between text-xs font-medium text-slate-600">
+                            <span>កំពុងដំណើរការបំប្លែងទំព័រ...</span>
+                            <span id="pdf2img-progress-text">0%</span>
+                        </div>
+                        <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                            <div id="pdf2img-progress-bar" class="bg-indigo-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Download All Button -->
+                    <div id="pdf2img-actions" class="hidden flex flex-col sm:flex-row justify-between items-center gap-3 pt-1">
+                        <p class="text-xs sm:text-sm font-medium text-emerald-600"><i class="fa-solid fa-circle-check mr-1"></i> បានបំប្លែងរួចរាល់!</p>
+                        <button onclick="downloadAllImagesAsZip()" class="w-full sm:w-auto px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs flex items-center justify-center gap-2 transition-colors">
+                            <i class="fa-solid fa-file-zipper"></i>
+                            <span>ទាញយកទាំងអស់ (ZIP)</span>
+                        </button>
+                    </div>
+
+                    <!-- Rendered Images Grid -->
+                    <div id="pdf2img-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-5"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TAB 3: COMPRESS PDF (បង្រួមទំហំ PDF រក្សាគុណភាពច្បាស់)        -->
+        <!-- ========================================================= -->
+        <section id="section-compress" class="tab-section hidden space-y-5">
+            <div class="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-4 sm:p-8">
+                <div class="text-center max-w-xl mx-auto mb-5 sm:mb-6">
+                    <div class="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 mb-2.5 sm:hidden">
+                        <i class="fa-solid fa-compress text-lg"></i>
+                    </div>
+                    <h2 class="text-lg sm:text-2xl font-bold text-slate-900 mb-1.5 leading-snug">បង្រួមទំហំ PDF ឲ្យតូច តែរក្សាគុណភាពច្បាស់</h2>
+                    <p class="text-slate-500 text-xs sm:text-sm leading-relaxed">កាត់បន្ថយទំហំឯកសារ PDF ឱ្យតូចងាយស្រួលផ្ញើតាម Telegram ឬ Email ដោយរក្សាអក្សរ និងរូបភាពឱ្យនៅច្បាស់ល្អ។</p>
+                </div>
+
+                <!-- Drop Zone -->
+                <div id="dropzone-compress" onclick="document.getElementById('input-compress').click()" class="border-2 border-dashed border-slate-300 rounded-2xl p-6 sm:p-12 text-center cursor-pointer hover:border-emerald-500 active:scale-[0.99] hover:bg-emerald-50/50 transition-all group">
+                    <input type="file" id="input-compress" accept="application/pdf" class="hidden">
+                    <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3 sm:mb-4 group-hover:scale-110 transition-transform">
+                        <i class="fa-solid fa-file-zipper text-xl sm:text-2xl"></i>
+                    </div>
+                    <p class="text-sm sm:text-lg font-semibold text-slate-700 mb-1">ចុចទីនេះ ដើម្បីជ្រើសរើសឯកសារ PDF</p>
+                    <p class="text-xs text-slate-400">គាំទ្រឯកសារ .PDF</p>
+                </div>
+
+                <!-- Compression Workspace -->
+                <div id="compress-workspace" class="hidden mt-6 sm:mt-8 space-y-5">
+                    <!-- Selected File Info -->
+                    <div class="flex items-center justify-between gap-2 bg-slate-50 p-3.5 sm:p-4 rounded-xl border border-slate-200">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+                                <i class="fa-solid fa-file-pdf text-lg sm:text-2xl"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <h3 id="compress-filename" class="font-bold text-slate-800 text-xs sm:text-base truncate">file.pdf</h3>
+                                <p class="text-[11px] sm:text-sm text-slate-500">ទំហំដើម៖ <span id="compress-originalsize" class="font-semibold text-slate-700">0 MB</span> • <span id="compress-pages">0 ទំព័រ</span></p>
+                            </div>
+                        </div>
+                        <button onclick="document.getElementById('input-compress').click()" class="shrink-0 text-xs sm:text-sm text-blue-600 bg-blue-50 px-3 py-1.5 rounded-lg font-medium">ប្តូរឯកសារ</button>
+                    </div>
+
+                    <!-- Compression Level Selection -->
+                    <div>
+                        <label class="block text-xs sm:text-sm font-bold text-slate-700 mb-2.5">ជ្រើសរើសកម្រិតនៃការបង្រួមទំហំ៖</label>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <!-- Level 1 -->
+                            <label class="cursor-pointer">
+                                <input type="radio" name="compress-level" value="low" class="peer sr-only">
+                                <div class="p-3.5 sm:p-4 rounded-xl border-2 border-slate-200 peer-checked:border-emerald-600 peer-checked:bg-emerald-50/50 hover:bg-slate-50 transition-all h-full">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <span class="font-bold text-slate-800 text-sm">បង្រួមតិច (ច្បាស់បំផុត)</span>
+                                        <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-100 text-blue-700">HD 100%</span>
+                                    </div>
+                                    <p class="text-xs text-slate-500">រក្សាគុណភាពច្បាស់ដូចដើម ស័ក្តិសមសម្រាប់ឯកសារបោះពុម្ព។</p>
+                                </div>
+                            </label>
+
+                            <!-- Level 2 -->
+                            <label class="cursor-pointer">
+                                <input type="radio" name="compress-level" value="medium" class="peer sr-only" checked>
+                                <div class="p-3.5 sm:p-4 rounded-xl border-2 border-slate-200 peer-checked:border-emerald-600 peer-checked:bg-emerald-50/50 hover:bg-slate-50 transition-all h-full relative">
+                                    <span class="absolute -top-2.5 right-3 bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">ណែនាំ</span>
+                                    <div class="flex items-center justify-between mb-1">
+                                        <span class="font-bold text-slate-800 text-sm">បង្រួមល្មម (ច្បាស់ល្អ)</span>
+                                        <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-700">តូច & ច្បាស់</span>
+                                    </div>
+                                    <p class="text-xs text-slate-500">កាត់បន្ថយទំហំបានច្រើន ប៉ុន្តែអក្សរ និងរូបភាពនៅតែច្បាស់ល្អ។</p>
+                                </div>
+                            </label>
+
+                            <!-- Level 3 -->
+                            <label class="cursor-pointer">
+                                <input type="radio" name="compress-level" value="high" class="peer sr-only">
+                                <div class="p-3.5 sm:p-4 rounded-xl border-2 border-slate-200 peer-checked:border-emerald-600 peer-checked:bg-emerald-50/50 hover:bg-slate-50 transition-all h-full">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <span class="font-bold text-slate-800 text-sm">បង្រួមខ្លាំង (តូចបំផុត)</span>
+                                        <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-700">តូចបំផុត</span>
+                                    </div>
+                                    <p class="text-xs text-slate-500">បង្រួមទំហំឱ្យតូចបំផុត ស័ក្តិសមសម្រាប់ផ្ញើតាមអ៊ីនធឺណិតយឺត។</p>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Progress Bar -->
+                    <div id="compress-progress-container" class="hidden space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                        <div class="flex justify-between text-xs font-semibold text-slate-700">
+                            <span id="compress-status-text">កំពុងវិភាគ និងបង្រួមទំហំទំព័រ...</span>
+                            <span id="compress-progress-text">0%</span>
+                        </div>
+                        <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                            <div id="compress-progress-bar" class="bg-emerald-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Result Card -->
+                    <div id="compress-result" class="hidden bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-4 sm:p-6">
+                        <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <div class="space-y-1 text-center sm:text-left">
+                                <div class="inline-flex items-center gap-1.5 text-emerald-700 font-bold text-sm sm:text-base">
+                                    <i class="fa-solid fa-circle-check text-lg"></i>
+                                    <span>បង្រួមទំហំបានជោគជ័យ!</span>
+                                </div>
+                                <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-xs sm:text-sm pt-1">
+                                    <span class="text-slate-500 line-through" id="res-old-size">0 MB</span>
+                                    <i class="fa-solid fa-arrow-right text-slate-400 text-xs"></i>
+                                    <span class="font-bold text-slate-900 text-sm sm:text-base" id="res-new-size">0 MB</span>
+                                    <span id="res-saved-badge" class="bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full">សន្សំបាន 0%</span>
+                                </div>
+                            </div>
+                            <button id="btn-download-compressed" class="w-full sm:w-auto px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-download"></i>
+                                <span>ទាញយក PDF ថ្មី</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Start Compress Button -->
+                    <div id="compress-action-container" class="pt-1 flex justify-end">
+                        <button onclick="compressPdf()" id="btn-start-compress" class="w-full sm:w-auto px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-sm sm:text-base font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-compress"></i>
+                            <span>ចាប់ផ្តើមបង្រួមទំហំ PDF</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Mobile Bottom Navigation Bar (បង្ហាញលើទូរស័ព្ទដូច App ពិតៗ ងាយស្រួលចុច) -->
+    <nav class="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_15px_rgba(0,0,0,0.04)] pb-safe">
+        <div class="grid grid-cols-3 h-16">
+            <button onclick="switchTab('img2pdf')" id="tab-mobile-img2pdf" class="tab-mobile-btn flex flex-col items-center justify-center gap-1 text-blue-600 font-semibold transition-colors">
+                <div class="w-10 h-7 rounded-full bg-blue-50 flex items-center justify-center transition-colors icon-pill">
+                    <i class="fa-solid fa-images text-sm"></i>
+                </div>
+                <span class="text-[11px] leading-none">រូបភាព ➔ PDF</span>
+            </button>
+            <button onclick="switchTab('pdf2img')" id="tab-mobile-pdf2img" class="tab-mobile-btn flex flex-col items-center justify-center gap-1 text-slate-500 font-medium transition-colors">
+                <div class="w-10 h-7 rounded-full flex items-center justify-center transition-colors icon-pill">
+                    <i class="fa-solid fa-file-image text-sm"></i>
+                </div>
+                <span class="text-[11px] leading-none">PDF ➔ រូបភាព</span>
+            </button>
+            <button onclick="switchTab('compress')" id="tab-mobile-compress" class="tab-mobile-btn flex flex-col items-center justify-center gap-1 text-slate-500 font-medium transition-colors">
+                <div class="w-10 h-7 rounded-full flex items-center justify-center transition-colors icon-pill">
+                    <i class="fa-solid fa-compress text-sm"></i>
+                </div>
+                <span class="text-[11px] leading-none">បង្រួម PDF</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Footer (បង្ហាញតែលើ PC ដើម្បីកុំឱ្យទើសលើទូរស័ព្ទ) -->
+    <footer class="hidden sm:block bg-white border-t border-slate-200 py-5 mt-auto">
+        <div class="max-w-5xl mx-auto px-4 text-center text-xs text-slate-500">
+            <p>ឯកសារទាំងអស់ត្រូវបានដំណើរការនៅលើឧបករណ៍របស់អ្នកផ្ទាល់ ដោយមិនមានការបញ្ជូនទៅកាន់ Server ខាងក្រៅឡើយ។</p>
+        </div>
+    </footer>
+
+    <!-- ========================================================= -->
+    <!-- JAVASCRIPT LOGIC                                          -->
+    <!-- ========================================================= -->
+    <script>
+        // កំណត់ Worker សម្រាប់ PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // ---------------------------------------------------------
+        // 1. UI & NAVIGATION HELPERS
+        // ---------------------------------------------------------
+        function switchTab(tabId) {
+            // លាក់គ្រប់ Section
+            document.querySelectorAll('.tab-section').forEach(el => el.classList.add('hidden'));
+            // បង្ហាញ Section ដែលបានជ្រើសរើស
+            document.getElementById(`section-${tabId}`).classList.remove('hidden');
+
+            // 1. ប្តូរពណ៌ប៊ូតុង Desktop Tab
+            document.querySelectorAll('.tab-desktop-btn').forEach(btn => {
+                btn.classList.remove('bg-blue-600', 'text-white', 'shadow-sm');
+                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            });
+            const activeDesktopBtn = document.getElementById(`tab-desktop-${tabId}`);
+            if (activeDesktopBtn) {
+                activeDesktopBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+                activeDesktopBtn.classList.add('bg-blue-600', 'text-white', 'shadow-sm');
+            }
+
+            // 2. ប្តូរពណ៌ប៊ូតុង Mobile Bottom Nav
+            document.querySelectorAll('.tab-mobile-btn').forEach(btn => {
+                btn.classList.remove('text-blue-600', 'font-semibold');
+                btn.classList.add('text-slate-500', 'font-medium');
+                const pill = btn.querySelector('.icon-pill');
+                if (pill) pill.classList.remove('bg-blue-50');
+            });
+            const activeMobileBtn = document.getElementById(`tab-mobile-${tabId}`);
+            if (activeMobileBtn) {
+                activeMobileBtn.classList.remove('text-slate-500', 'font-medium');
+                activeMobileBtn.classList.add('text-blue-600', 'font-semibold');
+                const activePill = activeMobileBtn.querySelector('.icon-pill');
+                if (activePill) activePill.classList.add('bg-blue-50');
+            }
+
+            // រំកិលទៅខាងលើสุดដោយរលូនពេលប្តូរ Tab លើទូរស័ព្ទ
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // មុខងារបង្ហាញសារជូនដំណឹង (Toast Notification) ជំនួស alert()
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            const colors = {
+                info: 'bg-slate-800 text-white',
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-500 text-white'
+            };
+
+            const icons = {
+                info: 'fa-circle-info',
+                success: 'fa-circle-check',
+                error: 'fa-circle-exclamation',
+                warning: 'fa-triangle-exclamation'
+            };
+
+            toast.className = `${colors[type]} px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-sm font-medium transform transition-all duration-300 translate-y-2 opacity-0 pointer-events-auto`;
+            toast.innerHTML = `
+                <i class="fa-solid ${icons[type]} text-base"></i>
+                <span class="flex-1">${message}</span>
+            `;
+
+            container.appendChild(toast);
+
+            // Animation ចូល
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            // លុបចោលក្រោយ 3.5 វិនាទី
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // គណនាទំហំឯកសារ (Bytes ទៅ KB/MB)
+        function formatBytes(bytes, decimals = 2) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const dm = decimals < 0 ? 0 : decimals;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+        }
+
+        // រៀបចំ Drag & Drop សម្រាប់គ្រប់ប្រអប់
+        function setupDropZone(dropZoneId, inputId, callback) {
+            const dropZone = document.getElementById(dropZoneId);
+            const input = document.getElementById(inputId);
+
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }, false);
+            });
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => dropZone.classList.add('drop-zone-active'), false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => dropZone.classList.remove('drop-zone-active'), false);
+            });
+
+            dropZone.addEventListener('drop', e => {
+                const files = e.dataTransfer.files;
+                if (files.length) callback(files);
+            }, false);
+
+            input.addEventListener('change', e => {
+                if (e.target.files.length) callback(e.target.files);
+                input.value = ''; // Reset ដើម្បីអាចរើសឯកសារដដែលម្តងទៀតបាន
+            });
+        }
+
+        // ---------------------------------------------------------
+        // 2. FEATURE 1: IMAGE TO PDF (រូបភាព ទៅ PDF)
+        // ---------------------------------------------------------
+        let selectedImages = [];
+
+        setupDropZone('dropzone-img2pdf', 'input-img2pdf', handleImageSelection);
+
+        function handleImageSelection(files) {
+            const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+            let addedCount = 0;
+
+            Array.from(files).forEach(file => {
+                if (validTypes.includes(file.type)) {
+                    const url = URL.createObjectURL(file);
+                    selectedImages.push({
+                        id: Date.now() + Math.random(),
+                        file: file,
+                        url: url,
+                        name: file.name
+                    });
+                    addedCount++;
+                }
+            });
+
+            if (addedCount > 0) {
+                renderImageList();
+                document.getElementById('img2pdf-workspace').classList.remove('hidden');
+                showToast(`បានបញ្ចូលរូបភាពចំនួន ${addedCount} សន្លឹក`, 'success');
+            } else {
+                showToast('សូមជ្រើសរើសឯកសាររូបភាព JPG, PNG ឬ WebP ប៉ុណ្ណោះ!', 'error');
+            }
+        }
+
+        function renderImageList() {
+            const list = document.getElementById('img2pdf-list');
+            list.innerHTML = '';
+
+            selectedImages.forEach((img, index) => {
+                const card = document.createElement('div');
+                card.className = 'group relative bg-slate-50 rounded-xl border border-slate-200 overflow-hidden shadow-sm flex flex-col';
+                card.innerHTML = `
+                    <div class="aspect-[3/4] w-full bg-slate-200 relative overflow-hidden">
+                        <img src="${img.url}" alt="${img.name}" class="w-full h-full object-contain p-2">
+                        <span class="absolute top-2 left-2 bg-slate-900/75 text-white text-xs font-bold px-2 py-0.5 rounded-md">
+                            #${index + 1}
+                        </span>
+                        <div class="absolute top-2 right-2 flex gap-1 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
+                            ${index > 0 ? `<button onclick="moveImage(${index}, -1)" title="រំកិលទៅមុខ" class="w-7 h-7 rounded-lg bg-white/90 text-slate-700 hover:bg-blue-600 hover:text-white shadow flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-left"></i></button>` : ''}
+                            ${index < selectedImages.length - 1 ? `<button onclick="moveImage(${index}, 1)" title="រំកិលទៅក្រោយ" class="w-7 h-7 rounded-lg bg-white/90 text-slate-700 hover:bg-blue-600 hover:text-white shadow flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-right"></i></button>` : ''}
+                            <button onclick="removeImage(${index})" title="លុបចេញ" class="w-7 h-7 rounded-lg bg-rose-500 text-white hover:bg-rose-600 shadow flex items-center justify-center text-xs">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="p-2 text-xs text-slate-600 truncate bg-white border-t border-slate-100">
+                        ${img.name}
+                    </div>
+                `;
+                list.appendChild(card);
+            });
+        }
+
+        function moveImage(index, direction) {
+            const newIndex = index + direction;
+            if (newIndex < 0 || newIndex >= selectedImages.length) return;
+            const temp = selectedImages[index];
+            selectedImages[index] = selectedImages[newIndex];
+            selectedImages[newIndex] = temp;
+            renderImageList();
+        }
+
+        function removeImage(index) {
+            URL.revokeObjectURL(selectedImages[index].url);
+            selectedImages.splice(index, 1);
+            if (selectedImages.length === 0) {
+                document.getElementById('img2pdf-workspace').classList.add('hidden');
+            } else {
+                renderImageList();
+            }
+        }
+
+        function clearImg2Pdf() {
+            selectedImages.forEach(img => URL.revokeObjectURL(img.url));
+            selectedImages = [];
+            document.getElementById('img2pdf-workspace').classList.add('hidden');
+        }
+
+        // បំប្លែង WebP/PNG ទៅជា JPG/PNG Bytes ដែល pdf-lib អាចអានបាន
+        async function getImageBytesForPdf(file) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    
+                    // បើជា PNG រក្សាផ្ទៃថ្លា (Transparent) បើផ្សេងពីនេះដាក់ផ្ទៃពណ៌ស
+                    if (file.type !== 'image/png') {
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    }
+                    ctx.drawImage(img, 0, 0);
+
+                    const targetType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+                    canvas.toBlob(async (blob) => {
+                        const arrayBuffer = await blob.arrayBuffer();
+                        resolve({ bytes: arrayBuffer, type: targetType });
+                    }, targetType, 0.92);
+                };
+                img.onerror = reject;
+                img.src = URL.createObjectURL(file);
+            });
+        }
+
+        async function convertImagesToPdf() {
+            if (selectedImages.length === 0) return;
+
+            const btn = document.getElementById('btn-convert-img2pdf');
+            const originalText = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>កំពុងបង្កើត PDF...</span>`;
+
+            try {
+                const { PDFDocument } = PDFLib;
+                const pdfDoc = await PDFDocument.create();
+                const pageSizeOption = document.getElementById('pdf-page-size').value;
+                const margin = parseInt(document.getElementById('pdf-margin').value);
+
+                for (const item of selectedImages) {
+                    const { bytes, type } = await getImageBytesForPdf(item.file);
+                    const embeddedImage = type === 'image/png' 
+                        ? await pdfDoc.embedPng(bytes) 
+                        : await pdfDoc.embedJpg(bytes);
+
+                    const imgDims = embeddedImage.scale(1);
+                    let pageWidth, pageHeight;
+
+                    // កំណត់ទំហំទំព័រ
+                    if (pageSizeOption === 'a4') {
+                        pageWidth = 595.28;
+                        pageHeight = 841.89;
+                    } else if (pageSizeOption === 'a4-landscape') {
+                        pageWidth = 841.89;
+                        pageHeight = 595.28;
+                    } else {
+                        pageWidth = imgDims.width + (margin * 2);
+                        pageHeight = imgDims.height + (margin * 2);
+                    }
+
+                    const page = pdfDoc.addPage([pageWidth, pageHeight]);
+
+                    // គណនាទំហំរូបភាពឱ្យសមនឹងទំព័រ (រក្សាសមាមាត្រ Aspect Ratio)
+                    const availWidth = pageWidth - (margin * 2);
+                    const availHeight = pageHeight - (margin * 2);
+                    const scale = Math.min(availWidth / imgDims.width, availHeight / imgDims.height);
+                    
+                    const drawWidth = imgDims.width * scale;
+                    const drawHeight = imgDims.height * scale;
+                    const x = (pageWidth - drawWidth) / 2;
+                    const y = (pageHeight - drawHeight) / 2;
+
+                    page.drawImage(embeddedImage, {
+                        x: x,
+                        y: y,
+                        width: drawWidth,
+                        height: drawHeight,
+                    });
+                }
+
+                const pdfBytes = await pdfDoc.save();
+                downloadBlob(pdfBytes, 'converted_images.pdf', 'application/pdf');
+                showToast('បង្កើតឯកសារ PDF បានជោគជ័យ!', 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('មានបញ្ហាក្នុងការបង្កើត PDF សូមព្យាយាមម្តងទៀត!', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalText;
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 3. FEATURE 2: PDF TO IMAGE (PDF ទៅ រូបភាព)
+        // ---------------------------------------------------------
+        let currentPdfForImg = null;
+        let currentPdfName = 'document';
+        let renderedImageBlobs = [];
+
+        setupDropZone('dropzone-pdf2img', 'input-pdf2img', handlePdf2ImgSelection);
+
+        async function handlePdf2ImgSelection(files) {
+            const file = files[0];
+            if (file.type !== 'application/pdf') {
+                showToast('សូមជ្រើសរើសឯកសារប្រភេទ PDF ប៉ុណ្ណោះ!', 'error');
+                return;
+            }
+
+            try {
+                currentPdfName = file.name.replace(/\.pdf$/i, '');
+                const arrayBuffer = await file.arrayBuffer();
+                currentPdfForImg = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+                document.getElementById('pdf2img-filename').textContent = file.name;
+                document.getElementById('pdf2img-pagecount').textContent = `ចំនួនទំព័រ៖ ${currentPdfForImg.numPages}`;
+                document.getElementById('pdf2img-workspace').classList.remove('hidden');
+                document.getElementById('pdf2img-grid').innerHTML = '';
+                document.getElementById('pdf2img-actions').classList.add('hidden');
+                
+                // បំប្លែងដោយស្វ័យប្រវត្តិភ្លាមៗពេលដាក់ឯកសារចូល
+                renderPdfToImages();
+            } catch (err) {
+                console.error(err);
+                showToast('មិនអាចអានឯកសារ PDF នេះបានទេ (អាចមានជាប់លេខសម្ងាត់)!', 'error');
+            }
+        }
+
+        async function renderPdfToImages() {
+            if (!currentPdfForImg) return;
+
+            const format = document.getElementById('img-format').value;
+            const scale = parseFloat(document.getElementById('img-scale').value);
+            const ext = format === 'image/png' ? 'png' : 'jpg';
+            const totalPages = currentPdfForImg.numPages;
+
+            const grid = document.getElementById('pdf2img-grid');
+            const progressContainer = document.getElementById('pdf2img-progress-container');
+            const progressBar = document.getElementById('pdf2img-progress-bar');
+            const progressText = document.getElementById('pdf2img-progress-text');
+
+            grid.innerHTML = '';
+            renderedImageBlobs = [];
+            progressContainer.classList.remove('hidden');
+            document.getElementById('pdf2img-actions').classList.add('hidden');
+
+            try {
+                for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+                    const page = await currentPdfForImg.getPage(pageNum);
+                    const viewport = page.getViewport({ scale: scale });
+
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+
+                    // ដាក់ផ្ទៃពណ៌សជានិច្ចសម្រាប់ JPG
+                    if (format === 'image/jpeg') {
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    }
+
+                    await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, format, 0.92));
+                    const url = URL.createObjectURL(blob);
+                    const fileName = `${currentPdfName}_page_${pageNum}.${ext}`;
+
+                    renderedImageBlobs.push({ blob, fileName });
+
+                    // បង្ហាញរូបភាពលើអេក្រង់
+                    const card = document.createElement('div');
+                    card.className = 'bg-slate-50 rounded-xl border border-slate-200 overflow-hidden shadow-sm flex flex-col';
+                    card.innerHTML = `
+                        <div class="aspect-[3/4] bg-slate-200 relative overflow-hidden flex items-center justify-center p-2">
+                            <img src="${url}" class="max-h-full max-w-full object-contain shadow-sm rounded">
+                            <span class="absolute top-2 left-2 bg-slate-900/75 text-white text-xs font-semibold px-2.5 py-1 rounded-md">
+                                ទំព័រទី ${pageNum}
+                            </span>
+                        </div>
+                        <div class="p-3 bg-white border-t border-slate-100 flex items-center justify-between gap-2">
+                            <span class="text-xs text-slate-500 truncate">${formatBytes(blob.size)}</span>
+                            <button onclick="downloadSingleRenderedImage(${pageNum - 1})" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5">
+                                <i class="fa-solid fa-download"></i> ទាញយក
+                            </button>
+                        </div>
+                    `;
+                    grid.appendChild(card);
+
+                    // Update Progress
+                    const percent = Math.round((pageNum / totalPages) * 100);
+                    progressBar.style.width = `${percent}%`;
+                    progressText.textContent = `${percent}% (${pageNum}/${totalPages})`;
+                }
+
+                setTimeout(() => progressContainer.classList.add('hidden'), 500);
+                document.getElementById('pdf2img-actions').classList.remove('hidden');
+                showToast(`បំប្លែងបានជោគជ័យទាំង ${totalPages} ទំព័រ!`, 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('មានបញ្ហាក្នុងការបំប្លែង PDF ទៅជារូបភាព!', 'error');
+            }
+        }
+
+        function downloadSingleRenderedImage(index) {
+            const item = renderedImageBlobs[index];
+            if (item) {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(item.blob);
+                a.download = item.fileName;
+                a.click();
+            }
+        }
+
+        async function downloadAllImagesAsZip() {
+            if (renderedImageBlobs.length === 0) return;
+            showToast('កំពុងខ្ចប់រូបភាពជាឯកសារ ZIP...', 'info');
+
+            const zip = new JSZip();
+            renderedImageBlobs.forEach(item => {
+                zip.file(item.fileName, item.blob);
+            });
+
+            const content = await zip.generateAsync({ type: 'blob' });
+            downloadBlob(content, `${currentPdfName}_images.zip`, 'application/zip');
+            showToast('ទាញយកឯកសារ ZIP បានជោគជ័យ!', 'success');
+        }
+
+        // ---------------------------------------------------------
+        // 4. FEATURE 3: COMPRESS PDF (បង្រួមទំហំ PDF រក្សាគុណភាពច្បាស់)
+        // ---------------------------------------------------------
+        let compressFile = null;
+        let compressedPdfBytes = null;
+
+        setupDropZone('dropzone-compress', 'input-compress', handleCompressSelection);
+
+        async function handleCompressSelection(files) {
+            const file = files[0];
+            if (file.type !== 'application/pdf') {
+                showToast('សូមជ្រើសរើសឯកសារប្រភេទ PDF ប៉ុណ្ណោះ!', 'error');
+                return;
+            }
+
+            try {
+                compressFile = file;
+                const arrayBuffer = await file.arrayBuffer();
+                const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+                document.getElementById('compress-filename').textContent = file.name;
+                document.getElementById('compress-originalsize').textContent = formatBytes(file.size);
+                document.getElementById('compress-pages').textContent = `${pdfDoc.numPages} ទំព័រ`;
+                
+                document.getElementById('compress-workspace').classList.remove('hidden');
+                document.getElementById('compress-result').classList.add('hidden');
+                document.getElementById('compress-action-container').classList.remove('hidden');
+            } catch (err) {
+                console.error(err);
+                showToast('មិនអាចអានឯកសារ PDF នេះបានទេ!', 'error');
+            }
+        }
+
+        async function compressPdf() {
+            if (!compressFile) return;
+
+            const level = document.querySelector('input[name="compress-level"]:checked').value;
+            const btn = document.getElementById('btn-start-compress');
+            const progressContainer = document.getElementById('compress-progress-container');
+            const progressBar = document.getElementById('compress-progress-bar');
+            const progressText = document.getElementById('compress-progress-text');
+            const statusText = document.getElementById('compress-status-text');
+
+            // កំណត់ប៉ារ៉ាម៉ែត្របង្រួមទំហំ (រក្សា DPI ខ្ពស់ដើម្បីឱ្យអក្សរច្បាស់ តែប្រើ Smart JPEG Compression)
+            let renderScale = 1.6;
+            let jpegQuality = 0.72;
+
+            if (level === 'low') {
+                // បង្រួមតិច (ច្បាស់បំផុត)
+                renderScale = 2.0;
+                jpegQuality = 0.85;
+            } else if (level === 'medium') {
+                // បង្រួមល្មម (ណែនាំ - អក្សរច្បាស់ល្អ ទំហំតូច)
+                renderScale = 1.65;
+                jpegQuality = 0.68;
+            } else if (level === 'high') {
+                // បង្រួមខ្លាំង (តូចបំផុត)
+                renderScale = 1.25;
+                jpegQuality = 0.50;
+            }
+
+            btn.disabled = true;
+            progressContainer.classList.remove('hidden');
+            document.getElementById('compress-result').classList.add('hidden');
+
+            try {
+                const arrayBuffer = await compressFile.arrayBuffer();
+                const srcPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                const totalPages = srcPdf.numPages;
+
+                const { PDFDocument } = PDFLib;
+                const newPdfDoc = await PDFDocument.create();
+
+                for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+                    statusText.textContent = `កំពុងបង្ហាប់ទំព័រទី ${pageNum} នៃ ${totalPages}...`;
+                    const page = await srcPdf.getPage(pageNum);
+                    
+                    // ទាញយកទំហំដើមរបស់ទំព័រ (Points)
+                    const originalViewport = page.getViewport({ scale: 1.0 });
+                    // Render ក្នុងកម្រិតច្បាស់ (High Resolution) ដើម្បីកុំឱ្យព្រិលអក្សរ
+                    const renderViewport = page.getViewport({ scale: renderScale });
+
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    canvas.width = renderViewport.width;
+                    canvas.height = renderViewport.height;
+
+                    // ផ្ទៃពណ៌ស
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    // បើកមុខងារ Image Smoothing គុណភាពខ្ពស់
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+
+                    await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+
+                    // បំប្លែង Canvas ទៅជា JPEG ដែលបានបង្ហាប់ទំហំ
+                    const jpegDataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
+                    const jpegBytes = await fetch(jpegDataUrl).then(res => res.arrayBuffer());
+                    const embeddedImage = await newPdfDoc.embedJpg(jpegBytes);
+
+                    // បង្កើតទំព័រថ្មីដែលមានខ្នាតដូចទំព័រដើមបេះបិទ
+                    const newPage = newPdfDoc.addPage([originalViewport.width, originalViewport.height]);
+                    newPage.drawImage(embeddedImage, {
+                        x: 0,
+                        y: 0,
+                        width: originalViewport.width,
+                        height: originalViewport.height,
+                    });
+
+                    // Update Progress
+                    const percent = Math.round((pageNum / totalPages) * 100);
+                    progressBar.style.width = `${percent}%`;
+                    progressText.textContent = `${percent}%`;
+                }
+
+                statusText.textContent = 'កំពុងរៀបចំឯកសារចុងក្រោយ...';
+                // រក្សាទុក PDF ដោយប្រើ Object Streams ដើម្បីកាត់បន្ថយទំហំបន្ថែម
+                compressedPdfBytes = await newPdfDoc.save({ useObjectStreams: true });
+
+                const oldSize = compressFile.size;
+                let newSize = compressedPdfBytes.byteLength;
+
+                // ពិនិត្យមើលថាបើឯកសារដើមតូចស្រាប់ហើយ ហើយបង្រួមទៅធំជាងមុន (ករណីឯកសារមានតែអក្សរសុទ្ធ)
+                if (newSize >= oldSize) {
+                    // សាកល្បងរក្សាទុកតាមបែប Optimization ធម្មតារបស់ pdf-lib វិញ
+                    const rawPdf = await PDFDocument.load(arrayBuffer);
+                    const optimizedBytes = await rawPdf.save({ useObjectStreams: true });
+                    if (optimizedBytes.byteLength < newSize) {
+                        compressedPdfBytes = optimizedBytes;
+                        newSize = optimizedBytes.byteLength;
+                    }
+                }
+
+                const savedBytes = oldSize - newSize;
+                const savedPercent = savedBytes > 0 ? Math.round((savedBytes / oldSize) * 100) : 0;
+
+                document.getElementById('res-old-size').textContent = formatBytes(oldSize);
+                document.getElementById('res-new-size').textContent = formatBytes(newSize);
+                
+                const badge = document.getElementById('res-saved-badge');
+                if (savedPercent > 0) {
+                    badge.textContent = `បង្រួមបាន ${savedPercent}%`;
+                    badge.className = 'bg-emerald-600 text-white text-xs font-bold px-2.5 py-0.5 rounded-full';
+                } else {
+                    badge.textContent = `ឯកសារនេះមានទំហំតូចបំផុតរួចហើយ`;
+                    badge.className = 'bg-blue-600 text-white text-xs font-bold px-2.5 py-0.5 rounded-full';
+                }
+
+                // ភ្ជាប់ព្រឹត្តិការណ៍ទាញយក
+                const downloadBtn = document.getElementById('btn-download-compressed');
+                downloadBtn.onclick = () => {
+                    const outName = compressFile.name.replace(/\.pdf$/i, '_compressed.pdf');
+                    downloadBlob(compressedPdfBytes, outName, 'application/pdf');
+                };
+
+                progressContainer.classList.add('hidden');
+                document.getElementById('compress-result').classList.remove('hidden');
+                showToast('ការបង្រួមទំហំ PDF បានបញ្ចប់ដោយជោគជ័យ!', 'success');
+
+            } catch (err) {
+                console.error(err);
+                showToast('មានបញ្ហាក្នុងការបង្រួមទំហំ PDF!', 'error');
+                progressContainer.classList.add('hidden');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 5. UTILITY: DOWNLOAD BLOB
+        // ---------------------------------------------------------
+        function downloadBlob(data, fileName, mimeType) {
+            const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+    </script>
+</body>
+</html>

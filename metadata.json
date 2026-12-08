@@ -1,0 +1,6 @@
+{
+  "name": "PDF & Image Studio",
+  "description": "កម្មវិធីបំប្លែង និងបង្រួមឯកសារ PDF និងរូបភាពដោយសុវត្ថិភាព ១០០% នៅលើឧបករណ៍ផ្ទាល់",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

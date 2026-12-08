@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="km">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PDF & Image Studio — កម្មវិធីគ្រប់គ្រង PDF និង រូបភាព</title>
+    <meta name="description" content="កម្មវិធីបំប្លែង និងបង្រួមឯកសារ PDF និងរូបភាពដោយសុវត្ថិភាព ១០០% នៅលើឧបករណ៍ផ្ទាល់" />
+    <meta property="og:title" content="PDF & Image Studio — កម្មវិធីគ្រប់គ្រង PDF និង រូបភាព" />
+    <meta property="og:description" content="កម្មវិធីបំប្លែង និងបង្រួមឯកសារ PDF និងរូបភាពដោយសុវត្ថិភាព ១០០% នៅលើឧបករណ៍ផ្ទាល់" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Kantumruy+Pro:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('pdf_studio_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

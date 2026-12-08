@@ -1,0 +1,262 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { FileImage, FolderCheck, Images, Minimize2, Moon, Sun } from 'lucide-react';
+import { CompressPdfTab } from './components/CompressPdfTab';
+import { ImageToPdfTab } from './components/ImageToPdfTab';
+import { PdfToImageTab } from './components/PdfToImageTab';
+import { SavedFilesTab } from './components/SavedFilesTab';
+import { ToastContainer } from './components/ToastContainer';
+import { SavedFileRecord, TabId, ToastItem, ToastType } from './types';
+import {
+  clearAllSavedFileRecords,
+  deleteSavedFileRecord,
+  getAllSavedFiles,
+  saveFileRecord,
+} from './utils/storageDb';
+
+const NAV_TABS: Array<{ id: TabId; desktopLabel: string; mobileLabel: string }> = [
+  { id: 'img2pdf', desktopLabel: 'រូបភាព ទៅ PDF', mobileLabel: 'រូប ➔ PDF' },
+  { id: 'pdf2img', desktopLabel: 'PDF ទៅ រូបភាព', mobileLabel: 'PDF ➔ រូប' },
+  { id: 'compress', desktopLabel: 'បង្រួមទំហំ PDF', mobileLabel: 'បង្រួម PDF' },
+  { id: 'saved', desktopLabel: 'ឯកសាររក្សាទុក', mobileLabel: 'រក្សាទុក' },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('img2pdf');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [savedFiles, setSavedFiles] = useState<SavedFileRecord[]>([]);
+  const [isLoadingSaved, setIsLoadingSaved] = useState<boolean>(true);
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    if (typeof document !== 'undefined') {
+      return document.documentElement.classList.contains('dark');
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem('pdf_studio_theme', isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage restriction
+    }
+  }, [isDark]);
+
+  useEffect(() => {
+    let active = true;
+    getAllSavedFiles()
+      .then((records) => {
+        if (active) setSavedFiles(records);
+      })
+      .finally(() => {
+        if (active) setIsLoadingSaved(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleNotify = useCallback((message: string, type: ToastType = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3500);
+  }, []);
+
+  const handleDismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleSaveRecord = useCallback(async (record: SavedFileRecord) => {
+    try {
+      await saveFileRecord(record);
+      setSavedFiles((prev) => {
+        const filtered = prev.filter((item) => item.id !== record.id);
+        return [record, ...filtered];
+      });
+    } catch (error) {
+      console.error('Failed to save record in IndexedDB:', error);
+    }
+  }, []);
+
+  const handleDeleteSavedRecord = useCallback(
+    async (id: string) => {
+      try {
+        await deleteSavedFileRecord(id);
+        setSavedFiles((prev) => prev.filter((item) => item.id !== id));
+        handleNotify('បានលុបឯកសារចេញរួចរាល់!', 'info');
+      } catch (error) {
+        console.error('Failed to delete saved record:', error);
+        handleNotify('មានបញ្ហាក្នុងការលុបឯកសារ!', 'error');
+      }
+    },
+    [handleNotify]
+  );
+
+  const handleClearAllSaved = useCallback(async () => {
+    try {
+      await clearAllSavedFileRecords();
+      setSavedFiles([]);
+      handleNotify('បានសម្អាតឯកសាររក្សាទុកទាំងអស់!', 'info');
+    } catch (error) {
+      console.error('Failed to clear saved records:', error);
+      handleNotify('មានបញ្ហាក្នុងការសម្អាតឯកសារ!', 'error');
+    }
+  }, [handleNotify]);
+
+  const handleSwitchTab = (tabId: TabId) => {
+    setActiveTab(tabId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const renderTabIcon = (tabId: TabId, className: string) => {
+    if (tabId === 'img2pdf') return <Images className={className} />;
+    if (tabId === 'pdf2img') return <FileImage className={className} />;
+    if (tabId === 'compress') return <Minimize2 className={className} />;
+    return <FolderCheck className={className} />;
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 pb-20 sm:pb-0 transition-colors duration-150">
+      {/* Top Bar Contract: Brand — Workspace Navigation — Night Mode Toggle */}
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+            PDF &amp; Image Studio
+          </span>
+
+          {/* Zone 2: Desktop Segmented Navigation */}
+          <nav
+            aria-label="មុខងារបំប្លែងឯកសារ"
+            className="hidden sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl border border-slate-200/60 dark:border-slate-700/60"
+          >
+            {NAV_TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSwitchTab(tab.id)}
+                  className={`min-h-[36px] px-3 lg:px-3.5 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    isActive
+                      ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {renderTabIcon(tab.id, 'w-4 h-4 shrink-0')}
+                  <span>
+                    {tab.desktopLabel}
+                    {tab.id === 'saved' && savedFiles.length > 0 ? ` (${savedFiles.length})` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Night Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsDark((prev) => !prev)}
+            aria-label={isDark ? 'ប្តូរទៅរបៀបថ្ងៃ' : 'ប្តូរទៅរបៀបយប់ (Night Mode)'}
+            className="min-h-[36px] sm:min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            {isDark ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>របៀបថ្ងៃ</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-slate-600 shrink-0" />
+                <span>Night Mode</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Workspace */}
+      <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
+        <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
+          <ImageToPdfTab
+            onNotify={handleNotify}
+            onSaveRecord={handleSaveRecord}
+            onDeleteSavedRecord={handleDeleteSavedRecord}
+          />
+        </div>
+        <div className={activeTab === 'pdf2img' ? 'block' : 'hidden'}>
+          <PdfToImageTab
+            onNotify={handleNotify}
+            onSaveRecord={handleSaveRecord}
+            onDeleteSavedRecord={handleDeleteSavedRecord}
+          />
+        </div>
+        <div className={activeTab === 'compress' ? 'block' : 'hidden'}>
+          <CompressPdfTab
+            onNotify={handleNotify}
+            onSaveRecord={handleSaveRecord}
+            onDeleteSavedRecord={handleDeleteSavedRecord}
+          />
+        </div>
+        <div className={activeTab === 'saved' ? 'block' : 'hidden'}>
+          <SavedFilesTab
+            records={savedFiles}
+            isLoading={isLoadingSaved}
+            onDeleteRecord={handleDeleteSavedRecord}
+            onClearAll={handleClearAllSaved}
+            onSwitchTab={handleSwitchTab}
+            onNotify={handleNotify}
+          />
+        </div>
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="មុខងារលើទូរស័ព្ទ"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-14">
+          {NAV_TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSwitchTab(tab.id)}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  isActive
+                    ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400 font-medium'
+                }`}
+              >
+                {renderTabIcon(tab.id, 'w-4 h-4')}
+                <span className="text-[10px] leading-none">
+                  {tab.mobileLabel}
+                  {tab.id === 'saved' && savedFiles.length > 0 ? ` (${savedFiles.length})` : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Quiet Device-Isolation Footer */}
+      <footer className="hidden sm:block border-t border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/60 py-5 mt-auto">
+        <div className="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <p>
+            ឯកសារ និងទិន្នន័យទាំងអស់ដំណើរការ និងរក្សាទុកដាច់ដោយឡែកតាមឧបករណ៍នីមួយៗ (Local Only)។
+          </p>
+          <p className="tabular-nums">សុវត្ថិភាព ១០០% · គ្មានការបញ្ជូនទៅ Server ខាងក្រៅ</p>
+        </div>
+      </footer>
+
+      <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
+    </div>
+  );
+}
