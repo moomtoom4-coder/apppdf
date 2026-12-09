@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import {
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   FileArchive,
+  FilePlus2,
   FileText,
   Loader2,
   Minimize2,
@@ -14,14 +15,28 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { CompressLevel, CompressionResult, SavedFileRecord, ToastType } from '../types';
-import { formatBytes, pdfjsLib, triggerFileDownload } from '../utils/pdfUtils';
+import {
+  ColorTonePreset,
+  CompressLevel,
+  CompressionResult,
+  SavedFileRecord,
+  ToastType,
+} from '../types';
+import {
+  formatBytes,
+  getSafePdfRenderScale,
+  pdfjsLib,
+  triggerFileDownload,
+} from '../utils/pdfUtils';
+import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { ShareSheetModal } from './ShareSheetModal';
 
 interface CompressPdfTabProps {
+  resetNonce?: number;
+  onOpenNewWorkModal?: () => void;
   onNotify: (message: string, type?: ToastType) => void;
   onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteSavedRecord: (id: string) => Promise<void>;
@@ -57,9 +72,9 @@ const COMPRESSION_OPTIONS: Array<{
   },
 ];
 
-type ToneFilter = 'normal' | 'doc' | 'bw';
-
 export function CompressPdfTab({
+  resetNonce,
+  onOpenNewWorkModal,
   onNotify,
   onSaveRecord,
   onDeleteSavedRecord,
@@ -68,7 +83,7 @@ export function CompressPdfTab({
   const [pageCount, setPageCount] = useState<number>(0);
   const [level, setLevel] = useState<CompressLevel>('medium');
   const [pageRotation, setPageRotation] = useState<0 | 90 | 180 | 270>(0);
-  const [toneFilter, setToneFilter] = useState<ToneFilter>('normal');
+  const [toneFilter, setToneFilter] = useState<ColorTonePreset>('normal');
   const [isCompressing, setIsCompressing] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [progressPercent, setProgressPercent] = useState(0);
@@ -78,6 +93,23 @@ export function CompressPdfTab({
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
   const changeFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetWorkspace = useCallback(() => {
+    setSelectedFile(null);
+    setPageCount(0);
+    setLevel('medium');
+    setPageRotation(0);
+    setToneFilter('normal');
+    setStatusText('');
+    setProgressPercent(0);
+    setResult(null);
+    setPreviewMode(null);
+  }, []);
+
+  useEffect(() => {
+    if (!resetNonce) return;
+    resetWorkspace();
+  }, [resetNonce, resetWorkspace]);
 
   const handleFileSelected = async (files: FileList) => {
     const file = files[0];
@@ -114,15 +146,15 @@ export function CompressPdfTab({
   const handleCompress = async () => {
     if (!selectedFile || isCompressing) return;
 
-    let renderScale = 1.65;
-    let jpegQuality = 0.68;
+    let renderScale = 2.0;
+    let jpegQuality = 0.78;
 
     if (level === 'low') {
-      renderScale = 2.0;
-      jpegQuality = 0.85;
+      renderScale = 3.0;
+      jpegQuality = 0.94;
     } else if (level === 'high') {
-      renderScale = 1.25;
-      jpegQuality = 0.5;
+      renderScale = 1.4;
+      jpegQuality = 0.58;
     }
 
     setIsCompressing(true);
@@ -143,7 +175,12 @@ export function CompressPdfTab({
 
         const baseRotation = (page.rotate + pageRotation) % 360;
         const originalViewport = page.getViewport({ scale: 1.0, rotation: baseRotation });
-        const renderViewport = page.getViewport({ scale: renderScale, rotation: baseRotation });
+        const safeScale = getSafePdfRenderScale(
+          originalViewport.width,
+          originalViewport.height,
+          renderScale
+        );
+        const renderViewport = page.getViewport({ scale: safeScale, rotation: baseRotation });
 
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
@@ -160,19 +197,7 @@ export function CompressPdfTab({
         await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
 
         if (toneFilter !== 'normal') {
-          const filteredCanvas = document.createElement('canvas');
-          filteredCanvas.width = canvas.width;
-          filteredCanvas.height = canvas.height;
-          const fCtx = filteredCanvas.getContext('2d');
-          if (fCtx) {
-            fCtx.filter =
-              toneFilter === 'bw'
-                ? 'brightness(112%) contrast(145%) grayscale(100%)'
-                : 'brightness(106%) contrast(128%)';
-            fCtx.drawImage(canvas, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(filteredCanvas, 0, 0);
-          }
+          applyToneAndAdjustments(canvas, { preset: toneFilter });
         }
 
         const jpegBlob = await new Promise<Blob>((resolve, reject) => {
@@ -182,6 +207,8 @@ export function CompressPdfTab({
             jpegQuality
           );
         });
+        canvas.width = 0;
+        canvas.height = 0;
 
         const jpegBytes = await jpegBlob.arrayBuffer();
         const embeddedImage = await newPdfDoc.embedJpg(jpegBytes);
@@ -276,6 +303,19 @@ export function CompressPdfTab({
         icon={<FileArchive className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
 
+      {onOpenNewWorkModal && !selectedFile && (
+        <div className="mt-3.5 flex justify-center">
+          <button
+            type="button"
+            onClick={onOpenNewWorkModal}
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <FilePlus2 className="w-4 h-4 shrink-0" />
+            <span>បង្កើត ការងារថ្មី</span>
+          </button>
+        </div>
+      )}
+
       {selectedFile && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-6">
           {/* Selected File Bar */}
@@ -294,7 +334,7 @@ export function CompressPdfTab({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPreviewMode('original')}
@@ -320,6 +360,17 @@ export function CompressPdfTab({
                 className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-lg transition-colors whitespace-nowrap"
               >
                 ផ្លាស់ប្តូរឯកសារ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetWorkspace();
+                  onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                }}
+                className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>ការងារថ្មី</span>
               </button>
             </div>
           </div>
@@ -392,17 +443,19 @@ export function CompressPdfTab({
                 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                <span>កែសម្រួលពណ៌ឯកសារ</span>
+                <span>ជម្រើសពណ៌ច្បាស់ &amp; Scan</span>
               </label>
               <select
                 id="compress-tone"
                 value={toneFilter}
-                onChange={(e) => setToneFilter(e.target.value as ToneFilter)}
+                onChange={(e) => setToneFilter(e.target.value as ColorTonePreset)}
                 className="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               >
-                <option value="normal">ពណ៌ដើម (Normal)</option>
-                <option value="doc">អក្សរច្បាស់ (Document HD)</option>
-                <option value="bw">ស-ខ្មៅ (B&amp;W Scan)</option>
+                {COLOR_TONE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -492,6 +545,17 @@ export function CompressPdfTab({
                   <Trash2 className="w-4 h-4" />
                   <span>លុបចេញ</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspace();
+                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                  }}
+                  className="col-span-2 sm:col-span-1 min-h-[42px] px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>បង្កើត ការងារថ្មី</span>
+                </button>
               </div>
             </div>
           )}
@@ -529,6 +593,12 @@ export function CompressPdfTab({
           onDownload={() =>
             triggerFileDownload(selectedFile, selectedFile.name, 'application/pdf')
           }
+          onUpdatePdf={(nextBytes) => {
+            const updatedFile = buildFileFromData(nextBytes, selectedFile.name, 'application/pdf');
+            setSelectedFile(updatedFile);
+            setResult(null);
+          }}
+          onNotify={onNotify}
           onClose={() => setPreviewMode(null)}
         />
       )}
@@ -544,6 +614,34 @@ export function CompressPdfTab({
           onDownload={() =>
             triggerFileDownload(result.bytes, result.outName, 'application/pdf')
           }
+          onUpdatePdf={async (nextBytes) => {
+            const newSize = nextBytes.byteLength;
+            const savedBytes = result.oldSize - newSize;
+            const savedPercent =
+              savedBytes > 0 ? Math.round((savedBytes / result.oldSize) * 100) : 0;
+            const nextId =
+              result.savedId || `compress-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            const pdfBlob = new Blob([new Uint8Array(nextBytes)], { type: 'application/pdf' });
+            await onSaveRecord({
+              id: nextId,
+              source: 'compress',
+              title: result.outName,
+              fileName: result.outName,
+              mimeType: 'application/pdf',
+              size: newSize,
+              pageCount,
+              createdAt: Date.now(),
+              blob: pdfBlob,
+            });
+            setResult({
+              ...result,
+              savedId: nextId,
+              bytes: nextBytes,
+              newSize,
+              savedPercent,
+            });
+          }}
+          onNotify={onNotify}
           onClose={() => setPreviewMode(null)}
         />
       )}

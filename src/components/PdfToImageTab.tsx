@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
@@ -7,14 +7,21 @@ import {
   Edit3,
   FileArchive,
   FileImage,
+  FilePlus2,
   FileText,
   RefreshCw,
   Share2,
   Trash2,
   ZoomIn,
 } from 'lucide-react';
-import { RenderedPageItem, SavedFileRecord, ToastType } from '../types';
-import { formatBytes, pdfjsLib, triggerFileDownload } from '../utils/pdfUtils';
+import { ColorTonePreset, RenderedPageItem, SavedFileRecord, ToastType } from '../types';
+import {
+  formatBytes,
+  getSafePdfRenderScale,
+  pdfjsLib,
+  triggerFileDownload,
+} from '../utils/pdfUtils';
+import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
 import { FullscreenPreviewModal, PreviewGalleryItem } from './FullscreenPreviewModal';
@@ -22,12 +29,16 @@ import { EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
 import { ShareSheetModal } from './ShareSheetModal';
 
 interface PdfToImageTabProps {
+  resetNonce?: number;
+  onOpenNewWorkModal?: () => void;
   onNotify: (message: string, type?: ToastType) => void;
   onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteSavedRecord: (id: string) => Promise<void>;
 }
 
 export function PdfToImageTab({
+  resetNonce,
+  onOpenNewWorkModal,
   onNotify,
   onSaveRecord,
   onDeleteSavedRecord,
@@ -36,8 +47,9 @@ export function PdfToImageTab({
   const [fileName, setFileName] = useState<string>('');
   const [fileSize, setFileSize] = useState<number>(0);
   const [pageCount, setPageCount] = useState<number>(0);
-  const [imgFormat, setImgFormat] = useState<'image/jpeg' | 'image/png'>('image/jpeg');
-  const [imgScale, setImgScale] = useState<number>(2.0);
+  const [imgFormat, setImgFormat] = useState<'image/jpeg' | 'image/png'>('image/png');
+  const [imgScale, setImgScale] = useState<number>(4.0);
+  const [tonePreset, setTonePreset] = useState<ColorTonePreset>('normal');
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>({
     current: 0,
@@ -48,6 +60,9 @@ export function PdfToImageTab({
 
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editorInitialTool, setEditorInitialTool] = useState<
+    'transform' | 'crop' | 'highlight' | 'adjust'
+  >('transform');
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
   const pagesRef = useRef<RenderedPageItem[]>([]);
@@ -59,18 +74,39 @@ export function PdfToImageTab({
     };
   }, []);
 
-  const clearRendered = () => {
+  const clearRendered = useCallback(() => {
     setRenderedPages((prev) => {
       prev.forEach((p) => URL.revokeObjectURL(p.url));
       return [];
     });
-  };
+  }, []);
+
+  const resetWorkspace = useCallback(() => {
+    clearRendered();
+    setPdfDoc(null);
+    setFileName('');
+    setFileSize(0);
+    setPageCount(0);
+    setImgFormat('image/png');
+    setImgScale(4.0);
+    setTonePreset('normal');
+    setProgress({ current: 0, total: 0 });
+    setSavedRecordId(null);
+    setPreviewIndex(null);
+    setEditingIndex(null);
+  }, [clearRendered]);
+
+  useEffect(() => {
+    if (!resetNonce) return;
+    resetWorkspace();
+  }, [resetNonce, resetWorkspace]);
 
   const renderPages = async (
     doc: PDFDocumentProxy,
     baseName: string,
     format: 'image/jpeg' | 'image/png',
-    scale: number
+    scale: number,
+    preset: ColorTonePreset
   ) => {
     clearRendered();
     setIsRendering(true);
@@ -82,7 +118,9 @@ export function PdfToImageTab({
     try {
       for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
         const page = await doc.getPage(pageNum);
-        const viewport = page.getViewport({ scale });
+        const baseViewport = page.getViewport({ scale: 1 });
+        const safeScale = getSafePdfRenderScale(baseViewport.width, baseViewport.height, scale);
+        const viewport = page.getViewport({ scale: safeScale });
 
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
@@ -91,20 +129,28 @@ export function PdfToImageTab({
         canvas.width = viewport.width;
         canvas.height = viewport.height;
 
-        if (format === 'image/jpeg') {
+        if (format === 'image/jpeg' || preset !== 'normal') {
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
 
         await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+        if (preset !== 'normal') {
+          applyToneAndAdjustments(canvas, { preset });
+        }
 
         const blob = await new Promise<Blob>((resolve, reject) => {
           canvas.toBlob(
             (b) => (b ? resolve(b) : reject(new Error('Failed to render page'))),
             format,
-            0.92
+            0.98
           );
         });
+        canvas.width = 0;
+        canvas.height = 0;
 
         const url = URL.createObjectURL(blob);
         const outFileName = `${baseName}_page_${pageNum}.${ext}`;
@@ -171,7 +217,7 @@ export function PdfToImageTab({
       setFileSize(file.size);
       setPageCount(loadedDoc.numPages);
 
-      await renderPages(loadedDoc, baseName, imgFormat, imgScale);
+      await renderPages(loadedDoc, baseName, imgFormat, imgScale, tonePreset);
     } catch (error) {
       console.error(error);
       onNotify('មិនអាចអានឯកសារ PDF នេះបានទេ (អាចមានជាប់លេខសម្ងាត់)!', 'error');
@@ -181,7 +227,7 @@ export function PdfToImageTab({
   const handleRerender = () => {
     if (!pdfDoc || isRendering) return;
     const baseName = fileName.replace(/\.pdf$/i, '');
-    renderPages(pdfDoc, baseName, imgFormat, imgScale);
+    renderPages(pdfDoc, baseName, imgFormat, imgScale, tonePreset);
   };
 
   const syncUpdatedPagesToSaved = async (updatedPages: RenderedPageItem[]) => {
@@ -330,6 +376,19 @@ export function PdfToImageTab({
         icon={<FileText className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
 
+      {onOpenNewWorkModal && !pdfDoc && (
+        <div className="mt-3.5 flex justify-center">
+          <button
+            type="button"
+            onClick={onOpenNewWorkModal}
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <FilePlus2 className="w-4 h-4 shrink-0" />
+            <span>បង្កើត ការងារថ្មី</span>
+          </button>
+        </div>
+      )}
+
       {pdfDoc && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-5">
           {/* File Metadata & Format Settings */}
@@ -355,8 +414,8 @@ export function PdfToImageTab({
                 onChange={(e) => setImgFormat(e.target.value as 'image/jpeg' | 'image/png')}
                 className="min-h-[40px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-600"
               >
-                <option value="image/jpeg">ប្រភេទ JPG</option>
-                <option value="image/png">ប្រភេទ PNG</option>
+                <option value="image/png">PNG ច្បាស់បំផុត (ឥតបាត់គុណភាព)</option>
+                <option value="image/jpeg">JPG គុណភាពខ្ពស់ (98%)</option>
               </select>
 
               <select
@@ -365,19 +424,44 @@ export function PdfToImageTab({
                 onChange={(e) => setImgScale(Number(e.target.value))}
                 className="min-h-[40px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-600"
               >
-                <option value={1.5}>ច្បាស់មធ្យម (1.5x)</option>
-                <option value={2.0}>ច្បាស់ខ្ពស់ (2.0x HD)</option>
-                <option value={3.0}>ច្បាស់ខ្លាំង (3.0x)</option>
+                <option value={2.0}>ច្បាស់ល្អ (2.0x)</option>
+                <option value={3.0}>ច្បាស់ខ្ពស់ (3.0x HD)</option>
+                <option value={4.0}>ច្បាស់បំផុត (4.0x Ultra HD)</option>
+                <option value={5.0}>ច្បាស់អតិបរមា (5.0x អក្សរតូចៗ)</option>
+              </select>
+
+              <select
+                aria-label="ជម្រើសពណ៌ច្បាស់"
+                value={tonePreset}
+                onChange={(e) => setTonePreset(e.target.value as ColorTonePreset)}
+                className="col-span-2 sm:col-span-1 min-h-[40px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              >
+                {COLOR_TONE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
 
               <button
                 type="button"
                 onClick={handleRerender}
                 disabled={isRendering}
-                className="col-span-2 sm:col-span-1 min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-4 h-4 ${isRendering ? 'animate-spin' : ''}`} />
                 <span>បំប្លែងឡើងវិញ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetWorkspace();
+                  onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                }}
+                className="min-h-[40px] px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>ការងារថ្មី</span>
               </button>
             </div>
           </div>
@@ -409,7 +493,7 @@ export function PdfToImageTab({
                   បានបំប្លែង {renderedPages.length} ទំព័រ · រក្សាទុកលើវេបសាយរួចរាល់ (ទុកសិន)
                 </span>
               </div>
-              <div className="grid grid-cols-3 sm:flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="grid grid-cols-2 sm:flex flex-wrap items-center gap-2 w-full lg:w-auto">
                 <button
                   type="button"
                   onClick={handleShareAllZip}
@@ -433,14 +517,23 @@ export function PdfToImageTab({
                       await onDeleteSavedRecord(savedRecordId);
                       setSavedRecordId(null);
                     }
-                    clearRendered();
-                    setPdfDoc(null);
-                    setFileName('');
+                    resetWorkspace();
                   }}
                   className="min-h-[40px] px-3.5 py-2 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>លុបចេញ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspace();
+                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                  }}
+                  className="min-h-[40px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>ការងារថ្មី</span>
                 </button>
               </div>
             </div>
@@ -482,8 +575,11 @@ export function PdfToImageTab({
                   <div className="p-2 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-1">
                     <button
                       type="button"
-                      onClick={() => setEditingIndex(index)}
-                      title="កែសម្រួលរូបភាព"
+                      onClick={() => {
+                        setEditorInitialTool('transform');
+                        setEditingIndex(index);
+                      }}
+                      title="កែសម្រួល · ស្កែន · ហាយឡាយ"
                       aria-label={`កែសម្រួលទំព័រទី ${page.pageNum}`}
                       className="min-h-[36px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
                     >
@@ -531,8 +627,14 @@ export function PdfToImageTab({
           currentIndex={previewIndex}
           onChangeIndex={setPreviewIndex}
           onClose={() => setPreviewIndex(null)}
+          onHighlight={(idx) => {
+            setPreviewIndex(null);
+            setEditorInitialTool('highlight');
+            setEditingIndex(idx);
+          }}
           onEdit={(idx) => {
             setPreviewIndex(null);
+            setEditorInitialTool('transform');
             setEditingIndex(idx);
           }}
           onReplace={handleReplacePageImage}
@@ -557,6 +659,7 @@ export function PdfToImageTab({
           imageUrl={renderedPages[editingIndex].url}
           fileName={renderedPages[editingIndex].fileName}
           mimeType={imgFormat}
+          initialTool={editorInitialTool}
           onSave={(out) => handleSaveEditedPage(editingIndex, out)}
           onReplace={(newFile) => handleReplacePageImage(editingIndex, newFile)}
           onClose={() => setEditingIndex(null)}

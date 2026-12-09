@@ -4,6 +4,7 @@ import {
   Eye,
   FileArchive,
   FileImage,
+  FilePlus2,
   FileText,
   FolderOpen,
   Share2,
@@ -19,6 +20,8 @@ import { ShareSheetModal } from './ShareSheetModal';
 interface SavedFilesTabProps {
   records: SavedFileRecord[];
   isLoading: boolean;
+  onOpenNewWorkModal?: () => void;
+  onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteRecord: (id: string) => Promise<void>;
   onClearAll: () => Promise<void>;
   onSwitchTab: (tab: TabId) => void;
@@ -47,6 +50,8 @@ function formatTimestamp(ts: number): string {
 export function SavedFilesTab({
   records,
   isLoading,
+  onOpenNewWorkModal,
+  onSaveRecord,
   onDeleteRecord,
   onClearAll,
   onSwitchTab,
@@ -140,9 +145,19 @@ export function SavedFilesTab({
           </p>
         </div>
 
-        {records.length > 0 && (
-          <div className="flex items-center gap-2 shrink-0">
-            {!confirmClearAll ? (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenNewWorkModal && (
+            <button
+              type="button"
+              onClick={onOpenNewWorkModal}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              <span>បង្កើត ការងារថ្មី</span>
+            </button>
+          )}
+          {records.length > 0 && (
+            !confirmClearAll ? (
               <button
                 type="button"
                 onClick={() => setConfirmClearAll(true)}
@@ -171,9 +186,9 @@ export function SavedFilesTab({
                   បោះបង់
                 </button>
               </div>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
 
       {/* Filter Bar */}
@@ -354,6 +369,20 @@ export function SavedFilesTab({
               previewPdfRecord.record.mimeType
             )
           }
+          onUpdatePdf={async (nextBytes) => {
+            const pdfBlob = new Blob([new Uint8Array(nextBytes)], { type: 'application/pdf' });
+            const updatedRecord: SavedFileRecord = {
+              ...previewPdfRecord.record,
+              size: nextBytes.byteLength,
+              blob: pdfBlob,
+            };
+            await onSaveRecord(updatedRecord);
+            setPreviewPdfRecord({
+              record: updatedRecord,
+              bytes: nextBytes,
+            });
+          }}
+          onNotify={onNotify}
           onClose={() => setPreviewPdfRecord(null)}
         />
       )}

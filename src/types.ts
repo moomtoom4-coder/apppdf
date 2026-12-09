@@ -1,5 +1,7 @@
 export type TabId = 'img2pdf' | 'pdf2img' | 'compress' | 'saved';
 
+export type NewWorkAction = 'img2pdf' | 'scan' | 'blank-page' | 'pdf2img' | 'compress';
+
 export type ToastType = 'info' | 'success' | 'error' | 'warning';
 
 export interface ToastItem {
@@ -27,6 +29,27 @@ export interface RenderedPageItem {
 }
 
 export type CompressLevel = 'low' | 'medium' | 'high';
+
+export type ColorTonePreset =
+  | 'normal'
+  | 'vivid'
+  | 'magic-scan'
+  | 'doc'
+  | 'grayscale'
+  | 'bw';
+
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
+
+export interface HighlightStroke {
+  id: string;
+  color: string;
+  sizeRatio: number;
+  points: NormalizedPoint[];
+  straight?: boolean;
+}
 
 export interface CompressionResult {
   savedId?: string;

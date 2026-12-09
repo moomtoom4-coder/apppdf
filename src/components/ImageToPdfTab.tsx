@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import {
   ArrowLeft,
@@ -8,9 +8,12 @@ import {
   Edit3,
   Eye,
   FileOutput,
+  FilePlus2,
+  FileSpreadsheet,
   Images,
   Loader2,
   Plus,
+  ScanLine,
   Share2,
   Trash2,
   UploadCloud,
@@ -18,14 +21,22 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  ColorTonePreset,
   GeneratedPdfResult,
   PageSizeOption,
   SavedFileRecord,
   SelectedImageItem,
   ToastType,
 } from '../types';
-import { encodeImageForPdf, formatBytes, triggerFileDownload } from '../utils/pdfUtils';
+import {
+  createBlankPageFile,
+  encodeImageForPdf,
+  formatBytes,
+  triggerFileDownload,
+} from '../utils/pdfUtils';
+import { COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
+import { DocumentScanModal } from './DocumentScanModal';
 import { DropZone } from './DropZone';
 import { FullscreenPreviewModal, PreviewGalleryItem } from './FullscreenPreviewModal';
 import { EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
@@ -33,6 +44,8 @@ import { PdfPreviewModal } from './PdfPreviewModal';
 import { ShareSheetModal } from './ShareSheetModal';
 
 interface ImageToPdfTabProps {
+  workSignal?: { nonce: number; mode: 'reset' | 'scan' | 'blank' };
+  onOpenNewWorkModal?: () => void;
   onNotify: (message: string, type?: ToastType) => void;
   onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteSavedRecord: (id: string) => Promise<void>;
@@ -41,6 +54,8 @@ interface ImageToPdfTabProps {
 const VALID_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export function ImageToPdfTab({
+  workSignal,
+  onOpenNewWorkModal,
   onNotify,
   onSaveRecord,
   onDeleteSavedRecord,
@@ -48,12 +63,17 @@ export function ImageToPdfTab({
   const [images, setImages] = useState<SelectedImageItem[]>([]);
   const [pageSize, setPageSize] = useState<PageSizeOption>('fit');
   const [margin, setMargin] = useState<number>(0);
+  const [tonePreset, setTonePreset] = useState<ColorTonePreset>('normal');
   const [outputName, setOutputName] = useState<string>('converted_images');
   const [isConverting, setIsConverting] = useState(false);
   const [generatedPdf, setGeneratedPdf] = useState<GeneratedPdfResult | null>(null);
 
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editorInitialTool, setEditorInitialTool] = useState<
+    'transform' | 'crop' | 'highlight' | 'adjust'
+  >('transform');
+  const [showScannerModal, setShowScannerModal] = useState(false);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
@@ -66,6 +86,61 @@ export function ImageToPdfTab({
       imagesRef.current.forEach((img) => URL.revokeObjectURL(img.url));
     };
   }, []);
+
+  const resetWorkspace = useCallback(() => {
+    imagesRef.current.forEach((img) => URL.revokeObjectURL(img.url));
+    setImages([]);
+    setGeneratedPdf(null);
+    setPreviewIndex(null);
+    setEditingIndex(null);
+    setShowPdfPreview(false);
+    setPageSize('fit');
+    setMargin(0);
+    setTonePreset('normal');
+    setOutputName('converted_images');
+  }, []);
+
+  const handleAddBlankPage = useCallback(
+    async (openEditor = false, replaceCurrent = false) => {
+      try {
+        const blankFile = await createBlankPageFile();
+        const item: SelectedImageItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          file: blankFile,
+          url: URL.createObjectURL(blankFile),
+          name: blankFile.name,
+          size: blankFile.size,
+        };
+        const nextIndex = replaceCurrent ? 0 : imagesRef.current.length;
+        if (replaceCurrent) {
+          imagesRef.current.forEach((img) => URL.revokeObjectURL(img.url));
+          setImages([item]);
+        } else {
+          setImages((prev) => [...prev, item]);
+        }
+        setGeneratedPdf(null);
+        if (openEditor) {
+          setEditorInitialTool('highlight');
+          setEditingIndex(nextIndex);
+        }
+        onNotify('បានបង្កើតទំព័រទទេ A4 ថ្មីរួចរាល់!', 'success');
+      } catch (error) {
+        console.error(error);
+        onNotify('មិនអាចបង្កើតទំព័រទទេថ្មីបានទេ!', 'error');
+      }
+    },
+    [onNotify]
+  );
+
+  useEffect(() => {
+    if (!workSignal || workSignal.nonce === 0) return;
+    resetWorkspace();
+    if (workSignal.mode === 'scan') {
+      setShowScannerModal(true);
+    } else if (workSignal.mode === 'blank') {
+      void handleAddBlankPage(true, true);
+    }
+  }, [workSignal, resetWorkspace, handleAddBlankPage]);
 
   const handleFilesAdded = (fileList: FileList) => {
     const nextItems: SelectedImageItem[] = [];
@@ -88,6 +163,18 @@ export function ImageToPdfTab({
     } else {
       onNotify('សូមជ្រើសរើសឯកសាររូបភាព JPG, PNG ឬ WebP ប៉ុណ្ណោះ!', 'error');
     }
+  };
+
+  const handleScannedFileAdded = (file: File) => {
+    const item: SelectedImageItem = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      file,
+      url: URL.createObjectURL(file),
+      name: file.name,
+      size: file.size,
+    };
+    setImages((prev) => [...prev, item]);
+    setGeneratedPdf(null);
   };
 
   const moveImage = (index: number, direction: -1 | 1) => {
@@ -173,7 +260,7 @@ export function ImageToPdfTab({
       const pdfDoc = await PDFDocument.create();
 
       for (const item of images) {
-        const { bytes, type } = await encodeImageForPdf(item.file);
+        const { bytes, type } = await encodeImageForPdf(item.file, tonePreset);
         const embeddedImage =
           type === 'image/png' ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
 
@@ -286,11 +373,41 @@ export function ImageToPdfTab({
         icon={<UploadCloud className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
 
+      {/* Quick Action Bar */}
+      <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => setShowScannerModal(true)}
+          className="min-h-[42px] px-4 py-2 rounded-xl border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+        >
+          <ScanLine className="w-4 h-4 shrink-0" />
+          <span>ស្កែនឯកសារ (កាមេរ៉ា / Scan)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleAddBlankPage(true, false)}
+          className="min-h-[42px] px-4 py-2 rounded-xl border border-teal-200 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100/80 dark:hover:bg-teal-900/50 text-teal-700 dark:text-teal-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+        >
+          <FileSpreadsheet className="w-4 h-4 shrink-0" />
+          <span>បង្កើតក្រដាសទទេ (A4)</span>
+        </button>
+        {onOpenNewWorkModal && (
+          <button
+            type="button"
+            onClick={onOpenNewWorkModal}
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <FilePlus2 className="w-4 h-4 shrink-0" />
+            <span>បង្កើត ការងារថ្មី</span>
+          </button>
+        )}
+      </div>
+
       {images.length > 0 && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-5">
           {/* Controls Toolbar */}
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 bg-slate-50 dark:bg-slate-800/60 p-3.5 sm:p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+          <div className="flex flex-col gap-4 bg-slate-50 dark:bg-slate-800/60 p-3.5 sm:p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label
                   htmlFor="pdf-page-size"
@@ -338,6 +455,30 @@ export function ImageToPdfTab({
 
               <div>
                 <label
+                  htmlFor="pdf-tone-preset"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  ជម្រើសពណ៌ច្បាស់ (Scan)
+                </label>
+                <select
+                  id="pdf-tone-preset"
+                  value={tonePreset}
+                  onChange={(e) => {
+                    setTonePreset(e.target.value as ColorTonePreset);
+                    setGeneratedPdf(null);
+                  }}
+                  className="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {COLOR_TONE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
                   htmlFor="pdf-output-name"
                   className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
                 >
@@ -357,7 +498,7 @@ export function ImageToPdfTab({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
               <input
                 ref={addMoreInputRef}
                 type="file"
@@ -371,8 +512,16 @@ export function ImageToPdfTab({
               />
               <button
                 type="button"
+                onClick={() => setShowScannerModal(true)}
+                className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ScanLine className="w-4 h-4" />
+                <span>ស្កែនបន្ថែម</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => addMoreInputRef.current?.click()}
-                className="flex-1 sm:flex-none min-h-[40px] px-4 py-2 text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>បន្ថែមរូប</span>
@@ -380,10 +529,21 @@ export function ImageToPdfTab({
               <button
                 type="button"
                 onClick={clearAll}
-                className="flex-1 sm:flex-none min-h-[40px] px-4 py-2 text-xs sm:text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>សម្អាតទាំងអស់</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetWorkspace();
+                  onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                }}
+                className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>ការងារថ្មី</span>
               </button>
             </div>
           </div>
@@ -468,8 +628,11 @@ export function ImageToPdfTab({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditingIndex(index)}
-                    title="កែសម្រួលរូបភាព"
+                    onClick={() => {
+                      setEditorInitialTool('transform');
+                      setEditingIndex(index);
+                    }}
+                    title="កែសម្រួល · ស្កែន · ហាយឡាយ"
                     aria-label={`កែសម្រួលរូបភាពទី ${index + 1}`}
                     className="min-h-[34px] rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 flex items-center justify-center transition-colors"
                   >
@@ -559,6 +722,17 @@ export function ImageToPdfTab({
                   <Trash2 className="w-4 h-4" />
                   <span>លុបចេញ</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspace();
+                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                  }}
+                  className="col-span-2 sm:col-span-1 min-h-[40px] px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>បង្កើត ការងារថ្មី</span>
+                </button>
               </div>
             </div>
           )}
@@ -593,8 +767,14 @@ export function ImageToPdfTab({
           currentIndex={previewIndex}
           onChangeIndex={setPreviewIndex}
           onClose={() => setPreviewIndex(null)}
+          onHighlight={(idx) => {
+            setPreviewIndex(null);
+            setEditorInitialTool('highlight');
+            setEditingIndex(idx);
+          }}
           onEdit={(idx) => {
             setPreviewIndex(null);
+            setEditorInitialTool('transform');
             setEditingIndex(idx);
           }}
           onReplace={replaceImageAt}
@@ -614,9 +794,18 @@ export function ImageToPdfTab({
           imageUrl={images[editingIndex].url}
           fileName={images[editingIndex].name}
           mimeType={images[editingIndex].file.type}
+          initialTool={editorInitialTool}
           onSave={(out) => handleSaveEditedImage(editingIndex, out)}
           onReplace={(newFile) => replaceImageAt(editingIndex, newFile)}
           onClose={() => setEditingIndex(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {showScannerModal && (
+        <DocumentScanModal
+          onAddScannedFile={handleScannedFileAdded}
+          onClose={() => setShowScannerModal(false)}
           onNotify={onNotify}
         />
       )}
@@ -635,6 +824,30 @@ export function ImageToPdfTab({
           onDownload={() =>
             triggerFileDownload(generatedPdf.bytes, generatedPdf.fileName, 'application/pdf')
           }
+          onUpdatePdf={async (nextBytes) => {
+            const nextId =
+              generatedPdf.savedId ||
+              `img2pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            const pdfBlob = new Blob([new Uint8Array(nextBytes)], { type: 'application/pdf' });
+            await onSaveRecord({
+              id: nextId,
+              source: 'img2pdf',
+              title: generatedPdf.fileName,
+              fileName: generatedPdf.fileName,
+              mimeType: 'application/pdf',
+              size: nextBytes.byteLength,
+              pageCount: generatedPdf.pageCount,
+              createdAt: Date.now(),
+              blob: pdfBlob,
+            });
+            setGeneratedPdf({
+              ...generatedPdf,
+              savedId: nextId,
+              bytes: nextBytes,
+              size: nextBytes.byteLength,
+            });
+          }}
+          onNotify={onNotify}
           onClose={() => setShowPdfPreview(false)}
         />
       )}

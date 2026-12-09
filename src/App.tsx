@@ -7,11 +7,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { FileImage, FolderCheck, Images, Minimize2, Moon, Sun } from 'lucide-react';
 import { CompressPdfTab } from './components/CompressPdfTab';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
+import { NewWorkModal } from './components/NewWorkModal';
 import { PdfToImageTab } from './components/PdfToImageTab';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SavedFilesTab } from './components/SavedFilesTab';
 import { ToastContainer } from './components/ToastContainer';
-import { SavedFileRecord, TabId, ToastItem, ToastType } from './types';
+import { NewWorkAction, SavedFileRecord, TabId, ToastItem, ToastType } from './types';
 import {
   clearAllSavedFileRecords,
   deleteSavedFileRecord,
@@ -31,6 +32,13 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [savedFiles, setSavedFiles] = useState<SavedFileRecord[]>([]);
   const [isLoadingSaved, setIsLoadingSaved] = useState<boolean>(true);
+  const [showNewWorkModal, setShowNewWorkModal] = useState<boolean>(false);
+  const [img2pdfSignal, setImg2pdfSignal] = useState<{
+    nonce: number;
+    mode: 'reset' | 'scan' | 'blank';
+  }>({ nonce: 0, mode: 'reset' });
+  const [pdf2imgResetNonce, setPdf2imgResetNonce] = useState<number>(0);
+  const [compressResetNonce, setCompressResetNonce] = useState<number>(0);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
       return document.documentElement.classList.contains('dark');
@@ -115,6 +123,33 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSelectNewWork = useCallback(
+    (action: NewWorkAction) => {
+      setShowNewWorkModal(false);
+      if (action === 'img2pdf') {
+        setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'reset' }));
+        setActiveTab('img2pdf');
+        handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+      } else if (action === 'scan') {
+        setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'scan' }));
+        setActiveTab('img2pdf');
+      } else if (action === 'blank-page') {
+        setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'blank' }));
+        setActiveTab('img2pdf');
+      } else if (action === 'pdf2img') {
+        setPdf2imgResetNonce((n) => n + 1);
+        setActiveTab('pdf2img');
+        handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+      } else if (action === 'compress') {
+        setCompressResetNonce((n) => n + 1);
+        setActiveTab('compress');
+        handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [handleNotify]
+  );
+
   const renderTabIcon = (tabId: TabId, className: string) => {
     if (tabId === 'img2pdf') return <Images className={className} />;
     if (tabId === 'pdf2img') return <FileImage className={className} />;
@@ -194,6 +229,8 @@ export default function App() {
         <PWAInstallButton />
         <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
           <ImageToPdfTab
+            workSignal={img2pdfSignal}
+            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
             onNotify={handleNotify}
             onSaveRecord={handleSaveRecord}
             onDeleteSavedRecord={handleDeleteSavedRecord}
@@ -201,6 +238,8 @@ export default function App() {
         </div>
         <div className={activeTab === 'pdf2img' ? 'block' : 'hidden'}>
           <PdfToImageTab
+            resetNonce={pdf2imgResetNonce}
+            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
             onNotify={handleNotify}
             onSaveRecord={handleSaveRecord}
             onDeleteSavedRecord={handleDeleteSavedRecord}
@@ -208,6 +247,8 @@ export default function App() {
         </div>
         <div className={activeTab === 'compress' ? 'block' : 'hidden'}>
           <CompressPdfTab
+            resetNonce={compressResetNonce}
+            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
             onNotify={handleNotify}
             onSaveRecord={handleSaveRecord}
             onDeleteSavedRecord={handleDeleteSavedRecord}
@@ -217,6 +258,8 @@ export default function App() {
           <SavedFilesTab
             records={savedFiles}
             isLoading={isLoadingSaved}
+            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+            onSaveRecord={handleSaveRecord}
             onDeleteRecord={handleDeleteSavedRecord}
             onClearAll={handleClearAllSaved}
             onSwitchTab={handleSwitchTab}
@@ -264,6 +307,13 @@ export default function App() {
           <p className="tabular-nums">សុវត្ថិភាព ១០០% · គ្មានការបញ្ជូនទៅ Server ខាងក្រៅ</p>
         </div>
       </footer>
+
+      {showNewWorkModal && (
+        <NewWorkModal
+          onSelectWork={handleSelectNewWork}
+          onClose={() => setShowNewWorkModal(false)}
+        />
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </div>
