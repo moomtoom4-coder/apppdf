@@ -117,6 +117,9 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: ['pdf-lib', 'pdfjs-dist', 'jszip', 'lucide-react'],
+    },
     build: {
       rollupOptions: {
         output: {

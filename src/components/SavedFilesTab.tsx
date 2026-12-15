@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Download,
   Eye,
@@ -14,18 +14,9 @@ import {
 import { SavedFileRecord, SavedFileSource, TabId, ToastType } from '../types';
 import { formatBytes, triggerFileDownload } from '../utils/pdfUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
-import type { PreviewGalleryItem } from './FullscreenPreviewModal';
-import { LoadingFallbackModal } from './LoadingFallbackModal';
-
-const FullscreenPreviewModal = lazy(() =>
-  import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
-);
-const PdfPreviewModal = lazy(() =>
-  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
-);
-const ShareSheetModal = lazy(() =>
-  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
-);
+import { FullscreenPreviewModal, type PreviewGalleryItem } from './FullscreenPreviewModal';
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { ShareSheetModal } from './ShareSheetModal';
 
 interface SavedFilesTabProps {
   records: SavedFileRecord[];
@@ -376,7 +367,6 @@ export function SavedFilesTab({
         </div>
       )}
 
-      <Suspense fallback={<LoadingFallbackModal />}>
       {previewPdfRecord && (
         <PdfPreviewModal
           pdfSource={previewPdfRecord.bytes}
@@ -445,7 +435,6 @@ export function SavedFilesTab({
           onNotify={onNotify}
         />
       )}
-      </Suspense>
     </section>
   );
 }

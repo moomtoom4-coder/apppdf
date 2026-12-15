@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   CheckCircle2,
@@ -32,22 +32,10 @@ import {
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import type { PreviewGalleryItem } from './FullscreenPreviewModal';
-import type { EditedImageOutput } from './ImageEditorModal';
-import { LoadingFallbackModal } from './LoadingFallbackModal';
-
-const FullscreenPreviewModal = lazy(() =>
-  import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
-);
-const ImageEditorModal = lazy(() =>
-  import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
-);
-const PdfPreviewModal = lazy(() =>
-  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
-);
-const ShareSheetModal = lazy(() =>
-  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
-);
+import { FullscreenPreviewModal, type PreviewGalleryItem } from './FullscreenPreviewModal';
+import { type EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { ShareSheetModal } from './ShareSheetModal';
 
 interface PdfToImageTabProps {
   resetNonce?: number;
@@ -893,7 +881,6 @@ export function PdfToImageTab({
         </div>
       )}
 
-      <Suspense fallback={<LoadingFallbackModal />}>
       {organizingEntry && (
         <PdfPreviewModal
           pdfSource={organizingEntry.file}
@@ -999,7 +986,6 @@ export function PdfToImageTab({
           onNotify={onNotify}
         />
       )}
-      </Suspense>
     </section>
   );
 }

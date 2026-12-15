@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -37,14 +37,8 @@ import {
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import { LoadingFallbackModal } from './LoadingFallbackModal';
-
-const PdfPreviewModal = lazy(() =>
-  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
-);
-const ShareSheetModal = lazy(() =>
-  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
-);
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { ShareSheetModal } from './ShareSheetModal';
 
 interface CompressPdfTabProps {
   resetNonce?: number;
@@ -766,7 +760,6 @@ export function CompressPdfTab({
         </div>
       )}
 
-      <Suspense fallback={<LoadingFallbackModal />}>
       {previewOriginalItem && previewTarget?.kind === 'original' && (
         <PdfPreviewModal
           pdfSource={previewOriginalItem.file}
@@ -870,7 +863,6 @@ export function CompressPdfTab({
           onNotify={onNotify}
         />
       )}
-      </Suspense>
     </section>
   );
 }

@@ -3,11 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { type ComponentType, lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { FileImage, FolderCheck, Images, Layers, Loader2, Minimize2, Moon, Sun } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { FileImage, FolderCheck, Images, Layers, Minimize2, Moon, Sun } from 'lucide-react';
+import { CompressPdfTab } from './components/CompressPdfTab';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
-import { LoadingFallbackModal } from './components/LoadingFallbackModal';
+import { MergePdfTab } from './components/MergePdfTab';
+import { NewWorkModal } from './components/NewWorkModal';
+import { PdfToImageTab } from './components/PdfToImageTab';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SavedFilesTab } from './components/SavedFilesTab';
 import { ToastContainer } from './components/ToastContainer';
 import { NewWorkAction, SavedFileRecord, TabId, ToastItem, ToastType } from './types';
 import { preloadPdfEngines } from './utils/pdfUtils';
@@ -17,40 +21,6 @@ import {
   getAllSavedFiles,
   saveFileRecord,
 } from './utils/storageDb';
-
-function lazyWithRetry<P extends object>(
-  importer: () => Promise<{ default: ComponentType<P> }>
-) {
-  return lazy(async () => {
-    try {
-      return await importer();
-    } catch (firstErr) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      try {
-        return await importer();
-      } catch {
-        throw firstErr;
-      }
-    }
-  });
-}
-
-const loadPdfToImageTab = () =>
-  import('./components/PdfToImageTab').then((m) => ({ default: m.PdfToImageTab }));
-const loadMergePdfTab = () =>
-  import('./components/MergePdfTab').then((m) => ({ default: m.MergePdfTab }));
-const loadCompressPdfTab = () =>
-  import('./components/CompressPdfTab').then((m) => ({ default: m.CompressPdfTab }));
-const loadSavedFilesTab = () =>
-  import('./components/SavedFilesTab').then((m) => ({ default: m.SavedFilesTab }));
-const loadNewWorkModal = () =>
-  import('./components/NewWorkModal').then((m) => ({ default: m.NewWorkModal }));
-
-const PdfToImageTab = lazyWithRetry(loadPdfToImageTab);
-const MergePdfTab = lazyWithRetry(loadMergePdfTab);
-const CompressPdfTab = lazyWithRetry(loadCompressPdfTab);
-const SavedFilesTab = lazyWithRetry(loadSavedFilesTab);
-const NewWorkModal = lazyWithRetry(loadNewWorkModal);
 
 const NAV_TABS: Array<{ id: TabId; desktopLabel: string; mobileLabel: string }> = [
   { id: 'img2pdf', desktopLabel: 'រូបភាព ➔ PDF', mobileLabel: 'រូប ➔ PDF' },
@@ -90,24 +60,17 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Quietly warm up heavy PDF engines and tab modules in the background after first paint
+  // Quietly warm up heavy PDF engines in the background after first paint
   useEffect(() => {
-    const warmAll = () => {
-      preloadPdfEngines();
-      void loadPdfToImageTab();
-      void loadMergePdfTab();
-      void loadCompressPdfTab();
-      void loadSavedFilesTab();
-    };
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === 'function') {
-      const id = win.requestIdleCallback(warmAll, { timeout: 2500 });
+      const id = win.requestIdleCallback(() => preloadPdfEngines(), { timeout: 2500 });
       return () => win.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(warmAll, 1200);
+    const timer = window.setTimeout(() => preloadPdfEngines(), 1200);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -306,15 +269,7 @@ export default function App() {
       {/* Main Studio Workspace */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
         <PWAInstallButton />
-        <Suspense
-          fallback={
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 flex flex-col items-center justify-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-              <span>សូមរង់ចាំបន្តិច...</span>
-            </div>
-          }
-        >
-          <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
+        <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
             <ImageToPdfTab
               workSignal={img2pdfSignal}
               onOpenNewWorkModal={() => setShowNewWorkModal(true)}
@@ -371,7 +326,6 @@ export default function App() {
               />
             </div>
           )}
-        </Suspense>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -415,12 +369,10 @@ export default function App() {
       </footer>
 
       {showNewWorkModal && (
-        <Suspense fallback={<LoadingFallbackModal />}>
-          <NewWorkModal
-            onSelectWork={handleSelectNewWork}
-            onClose={() => setShowNewWorkModal(false)}
-          />
-        </Suspense>
+        <NewWorkModal
+          onSelectWork={handleSelectNewWork}
+          onClose={() => setShowNewWorkModal(false)}
+        />
       )}
 
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />

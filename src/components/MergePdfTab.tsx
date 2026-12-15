@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -35,14 +35,8 @@ import {
 } from '../utils/pdfUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import { LoadingFallbackModal } from './LoadingFallbackModal';
-
-const PdfPreviewModal = lazy(() =>
-  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
-);
-const ShareSheetModal = lazy(() =>
-  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
-);
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { ShareSheetModal } from './ShareSheetModal';
 
 interface MergePdfTabProps {
   resetNonce?: number;
@@ -793,7 +787,6 @@ export function MergePdfTab({
         </div>
       )}
 
-      <Suspense fallback={<LoadingFallbackModal />}>
       {activePreviewItem && previewState && (
         <PdfPreviewModal
           pdfSource={activePreviewItem.file}
@@ -888,7 +881,6 @@ export function MergePdfTab({
           onNotify={onNotify}
         />
       )}
-      </Suspense>
     </section>
   );
 }

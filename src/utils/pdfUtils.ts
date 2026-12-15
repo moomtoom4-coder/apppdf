@@ -1,3 +1,4 @@
+import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ColorTonePreset, MergePageSizeMode } from '../types';
 import { applyToneAndAdjustments } from './scanUtils';
 
@@ -9,36 +10,55 @@ let pdfLibPromise: Promise<PdfLibModule> | null = null;
 let pdfJsPromise: Promise<PdfJsModule> | null = null;
 let jsZipPromise: Promise<JsZipConstructor> | null = null;
 
+async function importWithRetry<T>(loader: () => Promise<T>): Promise<T> {
+  try {
+    return await loader();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return loader();
+  }
+}
+
 export function getPdfLib(): Promise<PdfLibModule> {
   if (!pdfLibPromise) {
-    pdfLibPromise = import('pdf-lib');
+    pdfLibPromise = importWithRetry(() => import('pdf-lib')).catch((err) => {
+      pdfLibPromise = null;
+      throw err;
+    });
   }
   return pdfLibPromise;
 }
 
 export function getPdfJs(): Promise<PdfJsModule> {
   if (!pdfJsPromise) {
-    pdfJsPromise = Promise.all([
-      import('pdfjs-dist'),
-      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-    ]).then(([pdfjs, worker]) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-      return pdfjs;
-    });
+    pdfJsPromise = importWithRetry(() => import('pdfjs-dist'))
+      .then((pdfjs) => {
+        pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+        return pdfjs;
+      })
+      .catch((err) => {
+        pdfJsPromise = null;
+        throw err;
+      });
   }
   return pdfJsPromise;
 }
 
 export function getJsZip(): Promise<JsZipConstructor> {
   if (!jsZipPromise) {
-    jsZipPromise = import('jszip').then((mod) => mod.default);
+    jsZipPromise = importWithRetry(() => import('jszip'))
+      .then((mod) => mod.default)
+      .catch((err) => {
+        jsZipPromise = null;
+        throw err;
+      });
   }
   return jsZipPromise;
 }
 
 export function preloadPdfEngines(): void {
-  void getPdfLib();
-  void getPdfJs();
+  void getPdfLib().catch(() => {});
+  void getPdfJs().catch(() => {});
 }
 
 export async function mapWithConcurrency<T, R>(

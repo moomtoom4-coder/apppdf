@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -38,26 +38,12 @@ import {
 } from '../utils/pdfUtils';
 import { COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
+import { DocumentScanModal } from './DocumentScanModal';
 import { DropZone } from './DropZone';
-import type { PreviewGalleryItem } from './FullscreenPreviewModal';
-import type { EditedImageOutput } from './ImageEditorModal';
-import { LoadingFallbackModal } from './LoadingFallbackModal';
-
-const DocumentScanModal = lazy(() =>
-  import('./DocumentScanModal').then((m) => ({ default: m.DocumentScanModal }))
-);
-const FullscreenPreviewModal = lazy(() =>
-  import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
-);
-const ImageEditorModal = lazy(() =>
-  import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
-);
-const PdfPreviewModal = lazy(() =>
-  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
-);
-const ShareSheetModal = lazy(() =>
-  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
-);
+import { FullscreenPreviewModal, type PreviewGalleryItem } from './FullscreenPreviewModal';
+import { type EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { ShareSheetModal } from './ShareSheetModal';
 
 interface ImageToPdfTabProps {
   workSignal?: { nonce: number; mode: 'reset' | 'scan' | 'blank' };
@@ -780,8 +766,7 @@ export function ImageToPdfTab({
         </div>
       )}
 
-      <Suspense fallback={<LoadingFallbackModal />}>
-        {previewIndex !== null && images[previewIndex] && (
+      {previewIndex !== null && images[previewIndex] && (
         <FullscreenPreviewModal
           items={galleryItems}
           currentIndex={previewIndex}
@@ -881,7 +866,6 @@ export function ImageToPdfTab({
           onNotify={onNotify}
         />
       )}
-      </Suspense>
     </section>
   );
 }
