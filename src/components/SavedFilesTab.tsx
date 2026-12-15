@@ -31,6 +31,7 @@ interface SavedFilesTabProps {
 const SOURCE_LABELS: Record<SavedFileSource, string> = {
   img2pdf: 'រូបភាព ➔ PDF',
   pdf2img: 'PDF ➔ រូបភាព',
+  merge: 'ផ្តុំ PDF ច្រើន',
   compress: 'បង្រួម PDF',
 };
 
@@ -199,6 +200,7 @@ export function SavedFilesTab({
               { id: 'all', label: 'ទាំងអស់' },
               { id: 'img2pdf', label: 'រូបភាព ➔ PDF' },
               { id: 'pdf2img', label: 'PDF ➔ រូបភាព' },
+              { id: 'merge', label: 'ផ្តុំ PDF' },
               { id: 'compress', label: 'បង្រួម PDF' },
             ] as const
           ).map((item) => {
@@ -254,6 +256,13 @@ export function SavedFilesTab({
               className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold"
             >
               PDF ➔ រូបភាព
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchTab('merge')}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold"
+            >
+              ផ្តុំ PDF ច្រើន
             </button>
             <button
               type="button"

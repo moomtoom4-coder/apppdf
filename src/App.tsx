@@ -4,9 +4,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { FileImage, FolderCheck, Images, Minimize2, Moon, Sun } from 'lucide-react';
+import { FileImage, FolderCheck, Images, Layers, Minimize2, Moon, Sun } from 'lucide-react';
 import { CompressPdfTab } from './components/CompressPdfTab';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
+import { MergePdfTab } from './components/MergePdfTab';
 import { NewWorkModal } from './components/NewWorkModal';
 import { PdfToImageTab } from './components/PdfToImageTab';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -21,10 +22,11 @@ import {
 } from './utils/storageDb';
 
 const NAV_TABS: Array<{ id: TabId; desktopLabel: string; mobileLabel: string }> = [
-  { id: 'img2pdf', desktopLabel: 'រូបភាព ទៅ PDF', mobileLabel: 'រូប ➔ PDF' },
-  { id: 'pdf2img', desktopLabel: 'PDF ទៅ រូបភាព', mobileLabel: 'PDF ➔ រូប' },
-  { id: 'compress', desktopLabel: 'បង្រួមទំហំ PDF', mobileLabel: 'បង្រួម PDF' },
-  { id: 'saved', desktopLabel: 'ឯកសាររក្សាទុក', mobileLabel: 'រក្សាទុក' },
+  { id: 'img2pdf', desktopLabel: 'រូបភាព ➔ PDF', mobileLabel: 'រូប ➔ PDF' },
+  { id: 'pdf2img', desktopLabel: 'PDF ➔ រូបភាព', mobileLabel: 'PDF ➔ រូប' },
+  { id: 'merge', desktopLabel: 'ផ្តុំ PDF', mobileLabel: 'ផ្តុំ PDF' },
+  { id: 'compress', desktopLabel: 'បង្រួម PDF', mobileLabel: 'បង្រួម PDF' },
+  { id: 'saved', desktopLabel: 'រក្សាទុក', mobileLabel: 'រក្សាទុក' },
 ];
 
 export default function App() {
@@ -38,6 +40,7 @@ export default function App() {
     mode: 'reset' | 'scan' | 'blank';
   }>({ nonce: 0, mode: 'reset' });
   const [pdf2imgResetNonce, setPdf2imgResetNonce] = useState<number>(0);
+  const [mergeResetNonce, setMergeResetNonce] = useState<number>(0);
   const [compressResetNonce, setCompressResetNonce] = useState<number>(0);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document !== 'undefined') {
@@ -140,6 +143,10 @@ export default function App() {
         setPdf2imgResetNonce((n) => n + 1);
         setActiveTab('pdf2img');
         handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+      } else if (action === 'merge') {
+        setMergeResetNonce((n) => n + 1);
+        setActiveTab('merge');
+        handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
       } else if (action === 'compress') {
         setCompressResetNonce((n) => n + 1);
         setActiveTab('compress');
@@ -153,15 +160,18 @@ export default function App() {
   const renderTabIcon = (tabId: TabId, className: string) => {
     if (tabId === 'img2pdf') return <Images className={className} />;
     if (tabId === 'pdf2img') return <FileImage className={className} />;
+    if (tabId === 'merge') return <Layers className={className} />;
     if (tabId === 'compress') return <Minimize2 className={className} />;
     return <FolderCheck className={className} />;
   };
 
+  const savedPdfRecords = savedFiles.filter((r) => r.mimeType === 'application/pdf');
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 pb-20 sm:pb-0 transition-colors duration-150">
+    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 pb-20 md:pb-0 transition-colors duration-150">
       {/* Top Bar Contract: Brand — Workspace Navigation — Night Mode Toggle */}
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-12 sm:h-16 flex items-center justify-between gap-4 sm:gap-6">
           {/* Zone 1: Brand Logo & Wordmark */}
           <span className="inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
             <img
@@ -177,7 +187,7 @@ export default function App() {
           {/* Zone 2: Desktop Segmented Navigation */}
           <nav
             aria-label="មុខងារបំប្លែងឯកសារ"
-            className="hidden sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl border border-slate-200/60 dark:border-slate-700/60"
+            className="hidden md:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl border border-slate-200/60 dark:border-slate-700/60"
           >
             {NAV_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -186,7 +196,7 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => handleSwitchTab(tab.id)}
-                  className={`min-h-[36px] px-3 lg:px-3.5 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`min-h-[36px] px-2.5 lg:px-3.5 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isActive
                       ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -225,7 +235,7 @@ export default function App() {
       </header>
 
       {/* Main Studio Workspace */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
         <PWAInstallButton />
         <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
           <ImageToPdfTab
@@ -239,6 +249,16 @@ export default function App() {
         <div className={activeTab === 'pdf2img' ? 'block' : 'hidden'}>
           <PdfToImageTab
             resetNonce={pdf2imgResetNonce}
+            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+            onNotify={handleNotify}
+            onSaveRecord={handleSaveRecord}
+            onDeleteSavedRecord={handleDeleteSavedRecord}
+          />
+        </div>
+        <div className={activeTab === 'merge' ? 'block' : 'hidden'}>
+          <MergePdfTab
+            resetNonce={mergeResetNonce}
+            savedPdfRecords={savedPdfRecords}
             onOpenNewWorkModal={() => setShowNewWorkModal(true)}
             onNotify={handleNotify}
             onSaveRecord={handleSaveRecord}
@@ -271,9 +291,9 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="មុខងារលើទូរស័ព្ទ"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-4 h-14">
+        <div className="grid grid-cols-5 h-14">
           {NAV_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -299,8 +319,8 @@ export default function App() {
       </nav>
 
       {/* Quiet Device-Isolation Footer */}
-      <footer className="hidden sm:block border-t border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/60 py-5 mt-auto">
-        <div className="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+      <footer className="hidden md:block border-t border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/60 py-5 mt-auto">
+        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <p>
             ឯកសារ និងទិន្នន័យទាំងអស់ដំណើរការ និងរក្សាទុកដាច់ដោយឡែកតាមឧបករណ៍នីមួយៗ (Local Only)។
           </p>

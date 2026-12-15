@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   Images,
+  Layers,
   Minimize2,
   ScanLine,
   X,
@@ -49,6 +50,13 @@ const WORK_OPTIONS: Array<{
     description: 'ចាប់ផ្តើមបំប្លែងឯកសារ PDF ថ្មីទៅជារូបភាព JPG ឬ PNG',
     accentClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400',
     icon: FileImage,
+  },
+  {
+    action: 'merge',
+    title: 'ផ្តុំឯកសារ PDF ច្រើនបញ្ចូលគ្នា',
+    description: 'ជ្រើសរើស PDF ច្រើន តម្រៀបលំដាប់ ឬជ្រើសទំព័រ រួចផ្តុំជា PDF តែមួយ',
+    accentClass: 'bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400',
+    icon: Layers,
   },
   {
     action: 'compress',

@@ -1,6 +1,6 @@
-export type TabId = 'img2pdf' | 'pdf2img' | 'compress' | 'saved';
+export type TabId = 'img2pdf' | 'pdf2img' | 'merge' | 'compress' | 'saved';
 
-export type NewWorkAction = 'img2pdf' | 'scan' | 'blank-page' | 'pdf2img' | 'compress';
+export type NewWorkAction = 'img2pdf' | 'scan' | 'blank-page' | 'pdf2img' | 'merge' | 'compress';
 
 export type ToastType = 'info' | 'success' | 'error' | 'warning';
 
@@ -19,6 +19,26 @@ export interface SelectedImageItem {
 }
 
 export type PageSizeOption = 'fit' | 'a4' | 'a4-landscape' | 'letter';
+
+export type MergePageSizeMode = 'original' | 'a4';
+
+export interface MergePdfItem {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  pageCount: number;
+  pageRange: string;
+}
+
+export interface MergedPdfResult {
+  savedId?: string;
+  bytes: Uint8Array;
+  fileName: string;
+  size: number;
+  pageCount: number;
+  sourceCount: number;
+}
 
 export interface RenderedPageItem {
   pageNum: number;
@@ -68,7 +88,7 @@ export interface GeneratedPdfResult {
   pageCount: number;
 }
 
-export type SavedFileSource = 'img2pdf' | 'pdf2img' | 'compress';
+export type SavedFileSource = 'img2pdf' | 'pdf2img' | 'merge' | 'compress';
 
 export interface SavedImageEntry {
   fileName: string;

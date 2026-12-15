@@ -6,7 +6,7 @@ interface DropZoneProps {
   onFilesSelected: (files: FileList) => void;
   title: string;
   subtitle: string;
-  accentColor?: 'blue' | 'indigo' | 'emerald';
+  accentColor?: 'blue' | 'indigo' | 'emerald' | 'teal';
   icon: React.ReactNode;
 }
 
@@ -40,6 +40,12 @@ export function DropZone({
         'hover:border-emerald-500 dark:hover:border-emerald-400 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/25',
       active: 'border-emerald-600 dark:border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40',
       iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400',
+    },
+    teal: {
+      hover:
+        'hover:border-teal-500 dark:hover:border-teal-400 hover:bg-teal-50/40 dark:hover:bg-teal-950/25',
+      active: 'border-teal-600 dark:border-teal-400 bg-teal-50/70 dark:bg-teal-950/40',
+      iconBg: 'bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400',
     },
   }[accentColor];
 
