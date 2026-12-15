@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, degrees, rgb } from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ColorTonePreset, MergePageSizeMode } from '../types';
@@ -16,6 +16,17 @@ export function formatBytes(bytes: number, decimals = 2): string {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   const value = parseFloat((bytes / Math.pow(k, i)).toFixed(dm));
   return `${value} ${sizes[i]}`;
+}
+
+export function isPdfFile(file: File): boolean {
+  return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+}
+
+export function isSupportedImageFile(file: File): boolean {
+  if (file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp') {
+    return true;
+  }
+  return /\.(jpe?g|png|webp)$/i.test(file.name);
 }
 
 export function triggerFileDownload(data: Uint8Array | Blob, fileName: string, mimeType: string): void {
@@ -293,4 +304,117 @@ export async function mergePdfDocuments(
 
   const bytes = await mergedPdf.save({ useObjectStreams: true });
   return { bytes, pageCount: totalAddedPages };
+}
+
+export async function rotatePdfPage(
+  pdfSource: Uint8Array | File,
+  pageNum: number,
+  deltaDegrees: 90 | -90 | 180 = 90
+): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const srcBuffer =
+    pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
+  const pdfDoc = await PDFDocument.load(srcBuffer);
+  const count = pdfDoc.getPageCount();
+  const pageIndex = Math.max(0, Math.min(count - 1, pageNum - 1));
+  const page = pdfDoc.getPage(pageIndex);
+  const currentAngle = page.getRotation().angle;
+  const nextAngle = (((currentAngle + deltaDegrees) % 360) + 360) % 360;
+  page.setRotation(degrees(nextAngle));
+  const bytes = await pdfDoc.save({ useObjectStreams: true });
+  return { bytes, pageCount: count };
+}
+
+export async function deletePdfPage(
+  pdfSource: Uint8Array | File,
+  pageNum: number
+): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const srcBuffer =
+    pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
+  const pdfDoc = await PDFDocument.load(srcBuffer);
+  const count = pdfDoc.getPageCount();
+  if (count <= 1) {
+    throw new Error('មិនអាចលុបទំព័រតែមួយគត់ចុងក្រោយបានទេ!');
+  }
+  const pageIndex = Math.max(0, Math.min(count - 1, pageNum - 1));
+  pdfDoc.removePage(pageIndex);
+  const bytes = await pdfDoc.save({ useObjectStreams: true });
+  return { bytes, pageCount: pdfDoc.getPageCount() };
+}
+
+export async function insertBlankPageInPdf(
+  pdfSource: Uint8Array | File,
+  afterPageNum: number
+): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const srcBuffer =
+    pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
+  const pdfDoc = await PDFDocument.load(srcBuffer);
+  const count = pdfDoc.getPageCount();
+  const refIdx = Math.max(0, Math.min(count - 1, (afterPageNum || 1) - 1));
+  const refPage = pdfDoc.getPage(refIdx);
+  const { width, height } = refPage.getSize();
+  const refAngle = ((refPage.getRotation().angle % 360) + 360) % 360;
+  const visW = refAngle === 90 || refAngle === 270 ? height : width;
+  const visH = refAngle === 90 || refAngle === 270 ? width : height;
+
+  const insertIndex = Math.max(0, Math.min(count, afterPageNum));
+  const blankPage = pdfDoc.insertPage(insertIndex, [visW, visH]);
+  blankPage.drawRectangle({
+    x: 0,
+    y: 0,
+    width: visW,
+    height: visH,
+    color: rgb(1, 1, 1),
+  });
+
+  const bytes = await pdfDoc.save({ useObjectStreams: true });
+  return { bytes, pageCount: pdfDoc.getPageCount() };
+}
+
+export async function rotateImageBlob90(
+  blob: Blob,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png'
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.height;
+        canvas.height = img.width;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Canvas 2D context unavailable'));
+          return;
+        }
+        if (mimeType === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(img, -img.width / 2, -img.height / 2);
+        canvas.toBlob(
+          (out) => {
+            URL.revokeObjectURL(objectUrl);
+            canvas.width = 0;
+            canvas.height = 0;
+            if (!out) reject(new Error('Failed to rotate image'));
+            else resolve(out);
+          },
+          mimeType,
+          0.98
+        );
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(objectUrl);
+      reject(err);
+    };
+    img.src = objectUrl;
+  });
 }

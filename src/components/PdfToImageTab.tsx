@@ -9,16 +9,22 @@ import {
   FileImage,
   FilePlus2,
   FileText,
+  LayoutGrid,
+  Plus,
   RefreshCw,
+  RotateCw,
   Share2,
   Trash2,
   ZoomIn,
 } from 'lucide-react';
 import { ColorTonePreset, RenderedPageItem, SavedFileRecord, ToastType } from '../types';
 import {
+  createBlankPageFile,
   formatBytes,
   getSafePdfRenderScale,
+  isPdfFile,
   pdfjsLib,
+  rotateImageBlob90,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
@@ -26,6 +32,7 @@ import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
 import { FullscreenPreviewModal, PreviewGalleryItem } from './FullscreenPreviewModal';
 import { EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
+import { PdfPreviewModal } from './PdfPreviewModal';
 import { ShareSheetModal } from './ShareSheetModal';
 
 interface PdfToImageTabProps {
@@ -36,6 +43,15 @@ interface PdfToImageTabProps {
   onDeleteSavedRecord: (id: string) => Promise<void>;
 }
 
+interface LoadedPdfEntry {
+  id: string;
+  file: File;
+  doc: PDFDocumentProxy;
+  name: string;
+  size: number;
+  pageCount: number;
+}
+
 export function PdfToImageTab({
   resetNonce,
   onOpenNewWorkModal,
@@ -43,10 +59,7 @@ export function PdfToImageTab({
   onSaveRecord,
   onDeleteSavedRecord,
 }: PdfToImageTabProps) {
-  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
-  const [fileName, setFileName] = useState<string>('');
-  const [fileSize, setFileSize] = useState<number>(0);
-  const [pageCount, setPageCount] = useState<number>(0);
+  const [loadedPdfs, setLoadedPdfs] = useState<LoadedPdfEntry[]>([]);
   const [imgFormat, setImgFormat] = useState<'image/jpeg' | 'image/png'>('image/png');
   const [imgScale, setImgScale] = useState<number>(4.0);
   const [tonePreset, setTonePreset] = useState<ColorTonePreset>('normal');
@@ -63,8 +76,10 @@ export function PdfToImageTab({
   const [editorInitialTool, setEditorInitialTool] = useState<
     'transform' | 'crop' | 'highlight' | 'adjust'
   >('transform');
+  const [organizingPdfId, setOrganizingPdfId] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
+  const addMorePdfRef = useRef<HTMLInputElement | null>(null);
   const pagesRef = useRef<RenderedPageItem[]>([]);
   pagesRef.current = renderedPages;
 
@@ -83,10 +98,7 @@ export function PdfToImageTab({
 
   const resetWorkspace = useCallback(() => {
     clearRendered();
-    setPdfDoc(null);
-    setFileName('');
-    setFileSize(0);
-    setPageCount(0);
+    setLoadedPdfs([]);
     setImgFormat('image/png');
     setImgScale(4.0);
     setTonePreset('normal');
@@ -94,6 +106,7 @@ export function PdfToImageTab({
     setSavedRecordId(null);
     setPreviewIndex(null);
     setEditingIndex(null);
+    setOrganizingPdfId(null);
   }, [clearRendered]);
 
   useEffect(() => {
@@ -101,72 +114,93 @@ export function PdfToImageTab({
     resetWorkspace();
   }, [resetNonce, resetWorkspace]);
 
-  const renderPages = async (
-    doc: PDFDocumentProxy,
-    baseName: string,
+  const totalSourcePages = loadedPdfs.reduce((sum, item) => sum + item.pageCount, 0);
+  const totalSourceSize = loadedPdfs.reduce((sum, item) => sum + item.size, 0);
+
+  const getBundleBaseName = useCallback((entries: LoadedPdfEntry[]) => {
+    if (entries.length === 1) {
+      return entries[0].name.replace(/\.pdf$/i, '') || 'document';
+    }
+    return `pdf_images_${entries.length}_files`;
+  }, []);
+
+  const renderAllPdfs = async (
+    entries: LoadedPdfEntry[],
     format: 'image/jpeg' | 'image/png',
     scale: number,
     preset: ColorTonePreset
   ) => {
+    if (entries.length === 0) return;
     clearRendered();
     setIsRendering(true);
-    setProgress({ current: 0, total: doc.numPages });
+
+    const grandTotalPages = entries.reduce((sum, e) => sum + e.doc.numPages, 0);
+    setProgress({ current: 0, total: grandTotalPages });
 
     const ext = format === 'image/png' ? 'png' : 'jpg';
     const nextPages: RenderedPageItem[] = [];
+    let processedCount = 0;
 
     try {
-      for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
-        const page = await doc.getPage(pageNum);
-        const baseViewport = page.getViewport({ scale: 1 });
-        const safeScale = getSafePdfRenderScale(baseViewport.width, baseViewport.height, scale);
-        const viewport = page.getViewport({ scale: safeScale });
+      for (const entry of entries) {
+        const baseName = entry.name.replace(/\.pdf$/i, '') || 'document';
+        for (let pageNum = 1; pageNum <= entry.doc.numPages; pageNum++) {
+          const page = await entry.doc.getPage(pageNum);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const safeScale = getSafePdfRenderScale(baseViewport.width, baseViewport.height, scale);
+          const viewport = page.getViewport({ scale: safeScale });
 
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Canvas 2D context unavailable');
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
 
-        if (format === 'image/jpeg' || preset !== 'normal') {
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          if (format === 'image/jpeg' || preset !== 'normal') {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+
+          await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+          if (preset !== 'normal') {
+            applyToneAndAdjustments(canvas, { preset });
+          }
+
+          const blob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('Failed to render page'))),
+              format,
+              0.98
+            );
+          });
+          canvas.width = 0;
+          canvas.height = 0;
+
+          const url = URL.createObjectURL(blob);
+          processedCount++;
+          const outFileName =
+            entries.length > 1
+              ? `${baseName}_page_${pageNum}.${ext}`
+              : `${baseName}_page_${pageNum}.${ext}`;
+
+          const item: RenderedPageItem = {
+            pageNum: processedCount,
+            blob,
+            url,
+            fileName: outFileName,
+            size: blob.size,
+          };
+          nextPages.push(item);
+          setRenderedPages([...nextPages]);
+          setProgress({ current: processedCount, total: grandTotalPages });
         }
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-
-        await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-
-        if (preset !== 'normal') {
-          applyToneAndAdjustments(canvas, { preset });
-        }
-
-        const blob = await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob(
-            (b) => (b ? resolve(b) : reject(new Error('Failed to render page'))),
-            format,
-            0.98
-          );
-        });
-        canvas.width = 0;
-        canvas.height = 0;
-
-        const url = URL.createObjectURL(blob);
-        const outFileName = `${baseName}_page_${pageNum}.${ext}`;
-
-        const item: RenderedPageItem = {
-          pageNum,
-          blob,
-          url,
-          fileName: outFileName,
-          size: blob.size,
-        };
-        nextPages.push(item);
-        setRenderedPages([...nextPages]);
-        setProgress({ current: pageNum, total: doc.numPages });
       }
 
+      const bundleBase = getBundleBaseName(entries);
       const zip = new JSZip();
       nextPages.forEach((item) => zip.file(item.fileName, item.blob));
       const zipBlob = await zip.generateAsync({ type: 'blob' });
@@ -175,8 +209,8 @@ export function PdfToImageTab({
       await onSaveRecord({
         id: newSavedId,
         source: 'pdf2img',
-        title: `${baseName} (${nextPages.length} រូបភាព)`,
-        fileName: `${baseName}_images.zip`,
+        title: `${bundleBase} (${nextPages.length} រូបភាព)`,
+        fileName: `${bundleBase}_images.zip`,
         mimeType: 'application/zip',
         size: zipBlob.size,
         pageCount: nextPages.length,
@@ -191,7 +225,10 @@ export function PdfToImageTab({
       });
       setSavedRecordId(newSavedId);
 
-      onNotify(`បានបំប្លែង និងរក្សាទុក ${doc.numPages} ទំព័រលើវេបសាយរួចរាល់!`, 'success');
+      onNotify(
+        `បានបំប្លែង និងរក្សាទុក ${nextPages.length} ទំព័រលើវេបសាយរួចរាល់!`,
+        'success'
+      );
     } catch (error) {
       console.error(error);
       onNotify('មានបញ្ហាក្នុងការបំប្លែង PDF ទៅជារូបភាព!', 'error');
@@ -200,47 +237,65 @@ export function PdfToImageTab({
     }
   };
 
-  const handleFileSelected = async (files: FileList) => {
-    const file = files[0];
-    if (!file || file.type !== 'application/pdf') {
+  const loadAndRenderFiles = async (fileList: FileList, append = false) => {
+    const validFiles = Array.from(fileList).filter(isPdfFile);
+
+    if (validFiles.length === 0) {
       onNotify('សូមជ្រើសរើសឯកសារប្រភេទ PDF ប៉ុណ្ណោះ!', 'error');
       return;
     }
 
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      const baseName = file.name.replace(/\.pdf$/i, '');
+    const newEntries: LoadedPdfEntry[] = [];
+    let failedCount = 0;
 
-      setPdfDoc(loadedDoc);
-      setFileName(file.name);
-      setFileSize(file.size);
-      setPageCount(loadedDoc.numPages);
-
-      await renderPages(loadedDoc, baseName, imgFormat, imgScale, tonePreset);
-    } catch (error) {
-      console.error(error);
-      onNotify('មិនអាចអានឯកសារ PDF នេះបានទេ (អាចមានជាប់លេខសម្ងាត់)!', 'error');
+    for (const file of validFiles) {
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        newEntries.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          file,
+          doc: loadedDoc,
+          name: file.name,
+          size: file.size,
+          pageCount: loadedDoc.numPages,
+        });
+      } catch (error) {
+        console.error(`Failed loading PDF ${file.name}:`, error);
+        failedCount++;
+      }
     }
+
+    if (failedCount > 0) {
+      onNotify(
+        `មានឯកសារ ${failedCount} មិនអាចអានបាន (អាចជាប់លេខសម្ងាត់ ឬខូច)!`,
+        'error'
+      );
+    }
+
+    if (newEntries.length === 0) return;
+
+    const nextEntries = append ? [...loadedPdfs, ...newEntries] : newEntries;
+    setLoadedPdfs(nextEntries);
+    await renderAllPdfs(nextEntries, imgFormat, imgScale, tonePreset);
   };
 
   const handleRerender = () => {
-    if (!pdfDoc || isRendering) return;
-    const baseName = fileName.replace(/\.pdf$/i, '');
-    renderPages(pdfDoc, baseName, imgFormat, imgScale, tonePreset);
+    if (loadedPdfs.length === 0 || isRendering) return;
+    void renderAllPdfs(loadedPdfs, imgFormat, imgScale, tonePreset);
   };
 
   const syncUpdatedPagesToSaved = async (updatedPages: RenderedPageItem[]) => {
     if (!savedRecordId || updatedPages.length === 0) return;
-    const baseName = fileName.replace(/\.pdf$/i, '') || 'document';
+    const bundleBase = getBundleBaseName(loadedPdfs);
     const zip = new JSZip();
     updatedPages.forEach((p) => zip.file(p.fileName, p.blob));
     const zipBlob = await zip.generateAsync({ type: 'blob' });
     await onSaveRecord({
       id: savedRecordId,
       source: 'pdf2img',
-      title: `${baseName} (${updatedPages.length} រូបភាព)`,
-      fileName: `${baseName}_images.zip`,
+      title: `${bundleBase} (${updatedPages.length} រូបភាព)`,
+      fileName: `${bundleBase}_images.zip`,
       mimeType: 'application/zip',
       size: zipBlob.size,
       pageCount: updatedPages.length,
@@ -293,6 +348,71 @@ export function PdfToImageTab({
     onNotify('បានផ្លាស់ប្តូររូបភាពទំព័រនេះរួចរាល់!', 'success');
   };
 
+  const handleRotateRenderedPage = async (index: number) => {
+    const target = renderedPages[index];
+    if (!target) return;
+    try {
+      const targetMime =
+        target.blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const rotatedBlob = await rotateImageBlob90(target.blob, targetMime);
+      const updated = renderedPages.map((item, idx) => {
+        if (idx !== index) return item;
+        URL.revokeObjectURL(item.url);
+        return {
+          ...item,
+          blob: rotatedBlob,
+          url: URL.createObjectURL(rotatedBlob),
+          size: rotatedBlob.size,
+        };
+      });
+      setRenderedPages(updated);
+      void syncUpdatedPagesToSaved(updated);
+      onNotify(`បានបង្វិលទំព័រទី ${index + 1} (90°) រួចរាល់!`, 'success');
+    } catch (error) {
+      console.error(error);
+      onNotify('មិនអាចបង្វិលទំព័រនេះបានទេ!', 'error');
+    }
+  };
+
+  const handleInsertBlankAfterRendered = async (afterIndex: number) => {
+    try {
+      const blankFile = await createBlankPageFile();
+      const blankEntry: RenderedPageItem = {
+        pageNum: afterIndex + 2,
+        blob: blankFile,
+        url: URL.createObjectURL(blankFile),
+        fileName: blankFile.name,
+        size: blankFile.size,
+      };
+      const updated = [
+        ...renderedPages.slice(0, afterIndex + 1),
+        blankEntry,
+        ...renderedPages.slice(afterIndex + 1),
+      ].map((item, idx) => ({ ...item, pageNum: idx + 1 }));
+      setRenderedPages(updated);
+      void syncUpdatedPagesToSaved(updated);
+      onNotify(`បានបន្ថែមទំព័រទទេថ្មី (ទំព័រទី ${afterIndex + 2}) រួចរាល់!`, 'success');
+    } catch (error) {
+      console.error(error);
+      onNotify('មិនអាចបន្ថែមទំព័រទទេបានទេ!', 'error');
+    }
+  };
+
+  const handleDeleteRenderedPage = (index: number) => {
+    if (renderedPages.length <= 1) {
+      onNotify('មិនអាចលុបទំព័រតែមួយគត់ចុងក្រោយបានទេ!', 'warning');
+      return;
+    }
+    const removed = renderedPages[index];
+    if (removed) URL.revokeObjectURL(removed.url);
+    const updated = renderedPages
+      .filter((_, idx) => idx !== index)
+      .map((item, idx) => ({ ...item, pageNum: idx + 1 }));
+    setRenderedPages(updated);
+    void syncUpdatedPagesToSaved(updated);
+    onNotify(`បានលុបទំព័រទី ${index + 1} ចេញរួចរាល់!`, 'info');
+  };
+
   const handleShareFiles = async (files: File[], title: string) => {
     const res = await shareFilesNative({ files, title, text: title }, onNotify);
     if (res === 'unsupported') {
@@ -313,7 +433,7 @@ export function PdfToImageTab({
     onNotify('កំពុងខ្ចប់រូបភាពជាឯកសារ ZIP...', 'info');
     try {
       const content = await buildZipBlob();
-      const baseName = fileName.replace(/\.pdf$/i, '') || 'document';
+      const baseName = getBundleBaseName(loadedPdfs);
       triggerFileDownload(content, `${baseName}_images.zip`, 'application/zip');
       onNotify('ទាញយកឯកសារ ZIP បានជោគជ័យ!', 'success');
     } catch (error) {
@@ -327,7 +447,7 @@ export function PdfToImageTab({
     onNotify('កំពុងរៀបចំឯកសារ ZIP សម្រាប់ចែករំលែក...', 'info');
     try {
       const content = await buildZipBlob();
-      const baseName = fileName.replace(/\.pdf$/i, '') || 'document';
+      const baseName = getBundleBaseName(loadedPdfs);
       const zipFile = buildFileFromData(content, `${baseName}_images.zip`, 'application/zip');
       await handleShareFiles([zipFile], zipFile.name);
     } catch (error) {
@@ -339,13 +459,15 @@ export function PdfToImageTab({
   const progressPercent =
     progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
-  const galleryItems: PreviewGalleryItem[] = renderedPages.map((p) => ({
-    id: `page-${p.pageNum}`,
+  const galleryItems: PreviewGalleryItem[] = renderedPages.map((p, idx) => ({
+    id: `page-${idx}-${p.fileName}`,
     url: p.url,
     name: p.fileName,
     size: p.size,
-    label: `ទំព័រទី ${p.pageNum} — ${p.fileName}`,
+    label: `ទំព័រទី ${idx + 1} — ${p.fileName}`,
   }));
+
+  const organizingEntry = loadedPdfs.find((e) => e.id === organizingPdfId) || null;
 
   return (
     <section
@@ -353,7 +475,7 @@ export function PdfToImageTab({
       className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-8 transition-colors"
     >
       <div className="max-w-2xl mx-auto text-center mb-6">
-        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 mb-2.5 sm:hidden">
+        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 mb-2.5 md:hidden">
           <FileImage className="w-5 h-5" />
         </div>
         <h2
@@ -363,20 +485,20 @@ export function PdfToImageTab({
           ប្តូរពីឯកសារ PDF ទៅជារូបភាព
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm leading-relaxed">
-          បំប្លែងគ្រប់ទំព័រនៃឯកសារ PDF ពិនិត្យមើលពេញ កែសម្រួលរូបភាព រួចទាញយក ឬចែករំលែកទៅ Telegram។
+          ជ្រើសរើស PDF មួយ ឬច្រើនក្នុងពេលតែមួយ បង្វិល លុប ឬបន្ថែមទំព័រទទេក្នុងទំព័រនីមួយៗ រួចទាញយក ឬចែករំលែក។
         </p>
       </div>
 
       <DropZone
-        accept="application/pdf"
-        onFilesSelected={handleFileSelected}
+        multiple
+        onFilesSelected={(files) => void loadAndRenderFiles(files, false)}
         title="ចុចទីនេះ ឬទាញឯកសារ PDF មកទម្លាក់"
-        subtitle="គាំទ្រឯកសារ .PDF គ្រប់ទំហំ"
+        subtitle="ជ្រើស .PDF ច្រើនក្នុងពេលតែមួយ (លើទូរស័ព្ទ៖ ចុចសង្កត់លើឯកសារ ១ ដើម្បីធីកជ្រើសច្រើន)"
         accentColor="indigo"
         icon={<FileText className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
 
-      {onOpenNewWorkModal && !pdfDoc && (
+      {onOpenNewWorkModal && loadedPdfs.length === 0 && (
         <div className="mt-3.5 flex justify-center">
           <button
             type="button"
@@ -389,25 +511,102 @@ export function PdfToImageTab({
         </div>
       )}
 
-      {pdfDoc && (
+      {loadedPdfs.length > 0 && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-5">
-          {/* File Metadata & Format Settings */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 shrink-0 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                <FileText className="w-5 h-5" />
+          {/* Loaded PDFs List + Format Settings */}
+          <div className="flex flex-col gap-4 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 shrink-0 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-slate-900 dark:text-white text-sm truncate">
+                    {loadedPdfs.length === 1
+                      ? loadedPdfs[0].name
+                      : `បានជ្រើសឯកសារ PDF ចំនួន ${loadedPdfs.length}`}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    សរុប {totalSourcePages} ទំព័រ · {formatBytes(totalSourceSize)}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3 className="font-semibold text-slate-900 dark:text-white text-sm truncate">
-                  {fileName}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                  ចំនួន {pageCount} ទំព័រ · {formatBytes(fileSize)}
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <input
+                  ref={addMorePdfRef}
+                  type="file"
+                  multiple
+                  onChange={(e) => {
+                    if (e.target.files?.length) void loadAndRenderFiles(e.target.files, true);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isRendering}
+                  onClick={() => addMorePdfRef.current?.click()}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>បន្ថែម PDF</span>
+                </button>
+                {loadedPdfs.length === 1 && (
+                  <button
+                    type="button"
+                    disabled={isRendering}
+                    onClick={() => setOrganizingPdfId(loadedPdfs[0].id)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70 text-teal-700 dark:text-teal-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                    <span>កែទំព័រ PDF (លុប/បង្វិល/ទទេ)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspace();
+                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>ការងារថ្មី</span>
+                </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:flex flex-wrap items-center gap-2.5">
+            {/* Individual PDF Chips/Rows when multiple PDFs loaded */}
+            {loadedPdfs.length > 1 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                {loadedPdfs.map((entry, idx) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        #{idx + 1} · {entry.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {entry.pageCount} ទំព័រ · {formatBytes(entry.size)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOrganizingPdfId(entry.id)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>កែទំព័រ</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:flex flex-wrap items-center gap-2.5 pt-1">
               <select
                 aria-label="ប្រភេទរូបភាព"
                 value={imgFormat}
@@ -447,21 +646,10 @@ export function PdfToImageTab({
                 type="button"
                 onClick={handleRerender}
                 disabled={isRendering}
-                className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                className="col-span-2 sm:col-span-1 min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-4 h-4 ${isRendering ? 'animate-spin' : ''}`} />
                 <span>បំប្លែងឡើងវិញ</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetWorkspace();
-                  onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
-                }}
-                className="min-h-[40px] px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <FilePlus2 className="w-4 h-4" />
-                <span>ការងារថ្មី</span>
               </button>
             </div>
           </div>
@@ -487,7 +675,7 @@ export function PdfToImageTab({
           {/* Batch Action Header */}
           {!isRendering && renderedPages.length > 0 && (
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-xl p-3.5">
-              <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-emerald-800 dark:text-emerald-200">
+              <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-emerald-800 dark:text-emerald-200 tabular-nums">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>
                   បានបំប្លែង {renderedPages.length} ទំព័រ · រក្សាទុកលើវេបសាយរួចរាល់ (ទុកសិន)
@@ -544,16 +732,32 @@ export function PdfToImageTab({
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
               {renderedPages.map((page, index) => (
                 <div
-                  key={page.pageNum}
+                  key={`${index}-${page.fileName}`}
                   className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col"
                 >
                   <div className="flex items-center justify-between px-2.5 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                      ទំព័រទី {page.pageNum}
+                      ទំព័រទី {index + 1}
                     </span>
-                    <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                      {formatBytes(page.size)}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                        {formatBytes(page.size)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={renderedPages.length <= 1}
+                        onClick={() => handleDeleteRenderedPage(index)}
+                        title={
+                          renderedPages.length <= 1
+                            ? 'មិនអាចលុបទំព័រតែមួយគត់បានទេ'
+                            : `លុបទំព័រទី ${index + 1}`
+                        }
+                        aria-label={`លុបទំព័រទី ${index + 1}`}
+                        className="w-6 h-6 rounded-md text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-30 flex items-center justify-center transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <button
@@ -563,7 +767,7 @@ export function PdfToImageTab({
                   >
                     <img
                       src={page.url}
-                      alt={`ទំព័រទី ${page.pageNum}`}
+                      alt={`ទំព័រទី ${index + 1}`}
                       referrerPolicy="no-referrer"
                       className="max-h-full max-w-full object-contain rounded shadow-xs"
                     />
@@ -572,53 +776,124 @@ export function PdfToImageTab({
                     </span>
                   </button>
 
-                  <div className="p-2 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditorInitialTool('transform');
-                        setEditingIndex(index);
-                      }}
-                      title="កែសម្រួល · ស្កែន · ហាយឡាយ"
-                      aria-label={`កែសម្រួលទំព័រទី ${page.pageNum}`}
-                      className="min-h-[36px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">កែ</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleShareFiles(
-                          [buildFileFromData(page.blob, page.fileName, imgFormat)],
-                          page.fileName
-                        )
-                      }
-                      title="ចែករំលែក"
-                      aria-label={`ចែករំលែកទំព័រទី ${page.pageNum}`}
-                      className="min-h-[36px] rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">ផ្ញើ</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerFileDownload(page.blob, page.fileName, imgFormat)
-                      }
-                      title="ទាញយក"
-                      aria-label={`ទាញយកទំព័រទី ${page.pageNum}`}
-                      className="min-h-[36px] rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-600 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white dark:hover:text-white text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">យក</span>
-                    </button>
+                  {/* Page manipulation + export controls */}
+                  <div className="p-2 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleRotateRenderedPage(index)}
+                        title="បង្វិល 90°"
+                        className="min-h-[34px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <RotateCw className="w-3 h-3 shrink-0" />
+                        <span>បង្វិល 90°</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleInsertBlankAfterRendered(index)}
+                        title="បន្ថែមទំព័រទទេនៅបន្ទាប់"
+                        className="min-h-[34px] rounded-lg bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70 text-teal-700 dark:text-teal-300 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <FilePlus2 className="w-3 h-3 shrink-0" />
+                        <span>+ទំព័រទទេ</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditorInitialTool('transform');
+                          setEditingIndex(index);
+                        }}
+                        title="កែសម្រួល · ស្កែន · ហាយឡាយ"
+                        aria-label={`កែសម្រួលទំព័រទី ${index + 1}`}
+                        className="min-h-[34px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">កែ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleShareFiles(
+                            [buildFileFromData(page.blob, page.fileName, page.blob.type || imgFormat)],
+                            page.fileName
+                          )
+                        }
+                        title="ចែករំលែក"
+                        aria-label={`ចែករំលែកទំព័រទី ${index + 1}`}
+                        className="min-h-[34px] rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">ផ្ញើ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerFileDownload(
+                            page.blob,
+                            page.fileName,
+                            page.blob.type || imgFormat
+                          )
+                        }
+                        title="ទាញយក"
+                        aria-label={`ទាញយកទំព័រទី ${index + 1}`}
+                        className="min-h-[34px] rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-600 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white dark:hover:text-white text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">យក</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
         </div>
+      )}
+
+      {organizingEntry && (
+        <PdfPreviewModal
+          pdfSource={organizingEntry.file}
+          fileName={organizingEntry.name}
+          fileSize={organizingEntry.size}
+          initialView="grid"
+          onShare={() =>
+            handleShareFiles([organizingEntry.file], organizingEntry.name)
+          }
+          onDownload={() =>
+            triggerFileDownload(
+              organizingEntry.file,
+              organizingEntry.name,
+              'application/pdf'
+            )
+          }
+          onUpdatePdf={async (nextBytes, nextPageCount) => {
+            const updatedFile = buildFileFromData(
+              nextBytes,
+              organizingEntry.name,
+              'application/pdf'
+            );
+            const buffer = nextBytes.slice().buffer;
+            const reloadedDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+            const updatedEntries = loadedPdfs.map((entry) =>
+              entry.id === organizingEntry.id
+                ? {
+                    ...entry,
+                    file: updatedFile,
+                    doc: reloadedDoc,
+                    size: updatedFile.size,
+                    pageCount: nextPageCount,
+                  }
+                : entry
+            );
+            setLoadedPdfs(updatedEntries);
+            await renderAllPdfs(updatedEntries, imgFormat, imgScale, tonePreset);
+          }}
+          onNotify={onNotify}
+          onClose={() => setOrganizingPdfId(null)}
+        />
       )}
 
       {previewIndex !== null && renderedPages[previewIndex] && (
@@ -642,14 +917,19 @@ export function PdfToImageTab({
             const target = renderedPages[idx];
             if (target) {
               handleShareFiles(
-                [buildFileFromData(target.blob, target.fileName, imgFormat)],
+                [buildFileFromData(target.blob, target.fileName, target.blob.type || imgFormat)],
                 target.fileName
               );
             }
           }}
           onDownload={(idx) => {
             const target = renderedPages[idx];
-            if (target) triggerFileDownload(target.blob, target.fileName, imgFormat);
+            if (target)
+              triggerFileDownload(
+                target.blob,
+                target.fileName,
+                target.blob.type || imgFormat
+              );
           }}
         />
       )}
@@ -658,7 +938,7 @@ export function PdfToImageTab({
         <ImageEditorModal
           imageUrl={renderedPages[editingIndex].url}
           fileName={renderedPages[editingIndex].fileName}
-          mimeType={imgFormat}
+          mimeType={renderedPages[editingIndex].blob.type || imgFormat}
           initialTool={editorInitialTool}
           onSave={(out) => handleSaveEditedPage(editingIndex, out)}
           onReplace={(newFile) => handleReplacePageImage(editingIndex, newFile)}

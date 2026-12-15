@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import {
   ArrowRight,
@@ -8,12 +9,15 @@ import {
   FileArchive,
   FilePlus2,
   FileText,
+  LayoutGrid,
   Loader2,
   Minimize2,
+  Plus,
   RotateCw,
   Share2,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   ColorTonePreset,
@@ -25,6 +29,7 @@ import {
 import {
   formatBytes,
   getSafePdfRenderScale,
+  isPdfFile,
   pdfjsLib,
   triggerFileDownload,
 } from '../utils/pdfUtils';
@@ -40,6 +45,12 @@ interface CompressPdfTabProps {
   onNotify: (message: string, type?: ToastType) => void;
   onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteSavedRecord: (id: string) => Promise<void>;
+}
+
+interface SelectedCompressItem {
+  id: string;
+  file: File;
+  pageCount: number;
 }
 
 const COMPRESSION_OPTIONS: Array<{
@@ -79,31 +90,33 @@ export function CompressPdfTab({
   onSaveRecord,
   onDeleteSavedRecord,
 }: CompressPdfTabProps) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [pageCount, setPageCount] = useState<number>(0);
+  const [selectedFiles, setSelectedFiles] = useState<SelectedCompressItem[]>([]);
   const [level, setLevel] = useState<CompressLevel>('medium');
   const [pageRotation, setPageRotation] = useState<0 | 90 | 180 | 270>(0);
   const [toneFilter, setToneFilter] = useState<ColorTonePreset>('normal');
   const [isCompressing, setIsCompressing] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [progressPercent, setProgressPercent] = useState(0);
-  const [result, setResult] = useState<CompressionResult | null>(null);
+  const [results, setResults] = useState<CompressionResult[]>([]);
 
-  const [previewMode, setPreviewMode] = useState<'original' | 'compressed' | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<
+    | { kind: 'original'; itemId: string; initialView: 'single' | 'grid' }
+    | { kind: 'compressed'; index: number }
+    | null
+  >(null);
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
-  const changeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const addFilesInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetWorkspace = useCallback(() => {
-    setSelectedFile(null);
-    setPageCount(0);
+    setSelectedFiles([]);
     setLevel('medium');
     setPageRotation(0);
     setToneFilter('normal');
     setStatusText('');
     setProgressPercent(0);
-    setResult(null);
-    setPreviewMode(null);
+    setResults([]);
+    setPreviewTarget(null);
   }, []);
 
   useEffect(() => {
@@ -111,26 +124,50 @@ export function CompressPdfTab({
     resetWorkspace();
   }, [resetNonce, resetWorkspace]);
 
-  const handleFileSelected = async (files: FileList) => {
-    const file = files[0];
-    if (!file || file.type !== 'application/pdf') {
+  const appendPdfFiles = async (fileList: FileList, replace = false) => {
+    const validPdfs = Array.from(fileList).filter(isPdfFile);
+    if (validPdfs.length === 0) {
       onNotify('សូមជ្រើសរើសឯកសារប្រភេទ PDF ប៉ុណ្ណោះ!', 'error');
       return;
     }
 
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      setSelectedFile(file);
-      setPageCount(loadedDoc.numPages);
-      setResult(null);
-      setProgressPercent(0);
-      setPageRotation(0);
-      setToneFilter('normal');
-    } catch (error) {
-      console.error(error);
-      onNotify('មិនអាចអានឯកសារ PDF នេះបានទេ!', 'error');
+    const loaded: SelectedCompressItem[] = [];
+    let failedCount = 0;
+
+    for (const file of validPdfs) {
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        loaded.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          file,
+          pageCount: loadedDoc.numPages,
+        });
+      } catch (error) {
+        console.error(`Failed loading PDF ${file.name}:`, error);
+        failedCount++;
+      }
     }
+
+    if (failedCount > 0) {
+      onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន!`, 'error');
+    }
+
+    if (loaded.length > 0) {
+      setSelectedFiles((prev) => (replace ? loaded : [...prev, ...loaded]));
+      setResults([]);
+      setProgressPercent(0);
+      if (replace) {
+        setPageRotation(0);
+        setToneFilter('normal');
+      }
+      onNotify(`បានបញ្ចូលឯកសារ PDF ចំនួន ${loaded.length} ឯកសារ`, 'success');
+    }
+  };
+
+  const removeSourceItem = (id: string) => {
+    setSelectedFiles((prev) => prev.filter((item) => item.id !== id));
+    setResults([]);
   };
 
   const handleSharePdf = async (file: File) => {
@@ -144,7 +181,7 @@ export function CompressPdfTab({
   };
 
   const handleCompress = async () => {
-    if (!selectedFile || isCompressing) return;
+    if (selectedFiles.length === 0 || isCompressing) return;
 
     let renderScale = 2.0;
     let jpegQuality = 0.78;
@@ -158,114 +195,134 @@ export function CompressPdfTab({
     }
 
     setIsCompressing(true);
-    setResult(null);
+    setResults([]);
     setProgressPercent(0);
     setStatusText('កំពុងវិភាគ និងបង្រួមទំហំទំព័រ...');
 
+    const totalPagesAll = Math.max(
+      1,
+      selectedFiles.reduce((acc, item) => acc + item.pageCount, 0)
+    );
+    let completedPagesAll = 0;
+    const nextResults: CompressionResult[] = [];
+
     try {
-      const arrayBuffer = await selectedFile.arrayBuffer();
-      const srcPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      const totalPages = srcPdf.numPages;
+      for (let fIdx = 0; fIdx < selectedFiles.length; fIdx++) {
+        const entry = selectedFiles[fIdx];
+        const arrayBuffer = await entry.file.arrayBuffer();
+        const srcPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const totalPages = srcPdf.numPages;
 
-      const newPdfDoc = await PDFDocument.create();
+        const newPdfDoc = await PDFDocument.create();
 
-      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-        setStatusText(`កំពុងបង្ហាប់ទំព័រទី ${pageNum} នៃ ${totalPages}...`);
-        const page = await srcPdf.getPage(pageNum);
-
-        const baseRotation = (page.rotate + pageRotation) % 360;
-        const originalViewport = page.getViewport({ scale: 1.0, rotation: baseRotation });
-        const safeScale = getSafePdfRenderScale(
-          originalViewport.width,
-          originalViewport.height,
-          renderScale
-        );
-        const renderViewport = page.getViewport({ scale: safeScale, rotation: baseRotation });
-
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Canvas 2D context unavailable');
-
-        canvas.width = renderViewport.width;
-        canvas.height = renderViewport.height;
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-
-        await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
-
-        if (toneFilter !== 'normal') {
-          applyToneAndAdjustments(canvas, { preset: toneFilter });
-        }
-
-        const jpegBlob = await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob(
-            (b) => (b ? resolve(b) : reject(new Error('Failed to encode compressed page'))),
-            'image/jpeg',
-            jpegQuality
+        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+          setStatusText(
+            selectedFiles.length > 1
+              ? `ឯកសារទី ${fIdx + 1}/${selectedFiles.length} · ទំព័រ ${pageNum}/${totalPages}...`
+              : `កំពុងបង្ហាប់ទំព័រទី ${pageNum} នៃ ${totalPages}...`
           );
-        });
-        canvas.width = 0;
-        canvas.height = 0;
 
-        const jpegBytes = await jpegBlob.arrayBuffer();
-        const embeddedImage = await newPdfDoc.embedJpg(jpegBytes);
+          const page = await srcPdf.getPage(pageNum);
+          const baseRotation = (page.rotate + pageRotation) % 360;
+          const originalViewport = page.getViewport({ scale: 1.0, rotation: baseRotation });
+          const safeScale = getSafePdfRenderScale(
+            originalViewport.width,
+            originalViewport.height,
+            renderScale
+          );
+          const renderViewport = page.getViewport({ scale: safeScale, rotation: baseRotation });
 
-        const newPage = newPdfDoc.addPage([originalViewport.width, originalViewport.height]);
-        newPage.drawImage(embeddedImage, {
-          x: 0,
-          y: 0,
-          width: originalViewport.width,
-          height: originalViewport.height,
-        });
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-        setProgressPercent(Math.round((pageNum / totalPages) * 100));
-      }
+          canvas.width = renderViewport.width;
+          canvas.height = renderViewport.height;
 
-      setStatusText('កំពុងរៀបចំឯកសារចុងក្រោយ...');
-      let compressedBytes = await newPdfDoc.save({ useObjectStreams: true });
-      const oldSize = selectedFile.size;
-      let newSize = compressedBytes.byteLength;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
 
-      if (newSize >= oldSize && pageRotation === 0 && toneFilter === 'normal') {
-        const rawPdf = await PDFDocument.load(arrayBuffer);
-        const optimizedBytes = await rawPdf.save({ useObjectStreams: true });
-        if (optimizedBytes.byteLength < newSize) {
-          compressedBytes = optimizedBytes;
-          newSize = optimizedBytes.byteLength;
+          await page.render({ canvasContext: ctx, viewport: renderViewport, canvas }).promise;
+
+          if (toneFilter !== 'normal') {
+            applyToneAndAdjustments(canvas, { preset: toneFilter });
+          }
+
+          const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('Failed to encode compressed page'))),
+              'image/jpeg',
+              jpegQuality
+            );
+          });
+          canvas.width = 0;
+          canvas.height = 0;
+
+          const jpegBytes = await jpegBlob.arrayBuffer();
+          const embeddedImage = await newPdfDoc.embedJpg(jpegBytes);
+
+          const newPage = newPdfDoc.addPage([originalViewport.width, originalViewport.height]);
+          newPage.drawImage(embeddedImage, {
+            x: 0,
+            y: 0,
+            width: originalViewport.width,
+            height: originalViewport.height,
+          });
+
+          completedPagesAll++;
+          setProgressPercent(Math.round((completedPagesAll / totalPagesAll) * 100));
         }
+
+        let compressedBytes = await newPdfDoc.save({ useObjectStreams: true });
+        const oldSize = entry.file.size;
+        let newSize = compressedBytes.byteLength;
+
+        if (newSize >= oldSize && pageRotation === 0 && toneFilter === 'normal') {
+          const rawPdf = await PDFDocument.load(arrayBuffer);
+          const optimizedBytes = await rawPdf.save({ useObjectStreams: true });
+          if (optimizedBytes.byteLength < newSize) {
+            compressedBytes = optimizedBytes;
+            newSize = optimizedBytes.byteLength;
+          }
+        }
+
+        const savedBytes = oldSize - newSize;
+        const savedPercent = savedBytes > 0 ? Math.round((savedBytes / oldSize) * 100) : 0;
+        const outName = entry.file.name.replace(/\.pdf$/i, '_compressed.pdf');
+        const savedId = `compress-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const pdfBlob = new Blob([new Uint8Array(compressedBytes)], { type: 'application/pdf' });
+
+        await onSaveRecord({
+          id: savedId,
+          source: 'compress',
+          title: outName,
+          fileName: outName,
+          mimeType: 'application/pdf',
+          size: newSize,
+          pageCount: totalPages,
+          createdAt: Date.now(),
+          blob: pdfBlob,
+        });
+
+        nextResults.push({
+          savedId,
+          bytes: compressedBytes,
+          oldSize,
+          newSize,
+          savedPercent,
+          outName,
+        });
       }
 
-      const savedBytes = oldSize - newSize;
-      const savedPercent = savedBytes > 0 ? Math.round((savedBytes / oldSize) * 100) : 0;
-      const outName = selectedFile.name.replace(/\.pdf$/i, '_compressed.pdf');
-      const savedId = `compress-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const pdfBlob = new Blob([new Uint8Array(compressedBytes)], { type: 'application/pdf' });
-
-      await onSaveRecord({
-        id: savedId,
-        source: 'compress',
-        title: outName,
-        fileName: outName,
-        mimeType: 'application/pdf',
-        size: newSize,
-        pageCount: totalPages,
-        createdAt: Date.now(),
-        blob: pdfBlob,
-      });
-
-      setResult({
-        savedId,
-        bytes: compressedBytes,
-        oldSize,
-        newSize,
-        savedPercent,
-        outName,
-      });
-
-      onNotify('បានបង្រួម និងរក្សាទុក PDF លើវេបសាយរួចរាល់ (មិនទាន់ទាញយកទេ)!', 'success');
+      setResults(nextResults);
+      onNotify(
+        nextResults.length > 1
+          ? `បានបង្រួម និងរក្សាទុក PDF ចំនួន ${nextResults.length} ឯកសាររួចរាល់!`
+          : 'បានបង្រួម និងរក្សាទុក PDF លើវេបសាយរួចរាល់ (មិនទាន់ទាញយកទេ)!',
+        'success'
+      );
     } catch (error) {
       console.error(error);
       onNotify('មានបញ្ហាក្នុងការបង្រួមទំហំ PDF!', 'error');
@@ -274,13 +331,40 @@ export function CompressPdfTab({
     }
   };
 
+  const handleDownloadAllZip = async () => {
+    if (results.length === 0) return;
+    onNotify('កំពុងខ្ចប់ឯកសារ PDF ជា ZIP...', 'info');
+    try {
+      const zip = new JSZip();
+      results.forEach((res) => {
+        zip.file(res.outName, res.bytes);
+      });
+      const blob = await zip.generateAsync({ type: 'blob' });
+      triggerFileDownload(blob, 'compressed_pdfs.zip', 'application/zip');
+      onNotify('ទាញយក ZIP បានជោគជ័យ!', 'success');
+    } catch (error) {
+      console.error(error);
+      onNotify('មានបញ្ហាក្នុងការបង្កើត ZIP!', 'error');
+    }
+  };
+
+  const totalSourcePages = selectedFiles.reduce((acc, item) => acc + item.pageCount, 0);
+  const totalSourceSize = selectedFiles.reduce((acc, item) => acc + item.file.size, 0);
+
+  const previewOriginalItem =
+    previewTarget?.kind === 'original'
+      ? selectedFiles.find((item) => item.id === previewTarget.itemId) || null
+      : null;
+  const previewCompressedItem =
+    previewTarget?.kind === 'compressed' ? results[previewTarget.index] || null : null;
+
   return (
     <section
       aria-labelledby="compress-heading"
       className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-8 transition-colors"
     >
       <div className="max-w-2xl mx-auto text-center mb-6">
-        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mb-2.5 sm:hidden">
+        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mb-2.5 md:hidden">
           <Minimize2 className="w-5 h-5" />
         </div>
         <h2
@@ -290,20 +374,20 @@ export function CompressPdfTab({
           បង្រួមទំហំ PDF ឲ្យតូច តែរក្សាគុណភាពច្បាស់
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm leading-relaxed">
-          កាត់បន្ថយទំហំឯកសារ PDF ពិនិត្យមើលពេញ កែសម្រួលទំព័រ រួចទាញយក ឬចែករំលែកផ្ទាល់ទៅ Telegram។
+          ជ្រើសរើសឯកសារ PDF មួយ ឬច្រើនក្នុងពេលតែមួយ លុប បង្វិល ឬបន្ថែមទំព័រទទេ រួចបង្រួម និងចែករំលែកផ្ទាល់។
         </p>
       </div>
 
       <DropZone
-        accept="application/pdf"
-        onFilesSelected={handleFileSelected}
+        multiple
+        onFilesSelected={(files) => void appendPdfFiles(files, selectedFiles.length === 0)}
         title="ចុចទីនេះ ឬទាញឯកសារ PDF មកទម្លាក់"
-        subtitle="គាំទ្រឯកសារ .PDF"
+        subtitle="ជ្រើស .PDF ច្រើនក្នុងពេលតែមួយ (លើទូរស័ព្ទ៖ ចុចសង្កត់លើឯកសារ ១ ដើម្បីធីកជ្រើសច្រើន)"
         accentColor="emerald"
         icon={<FileArchive className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
 
-      {onOpenNewWorkModal && !selectedFile && (
+      {onOpenNewWorkModal && selectedFiles.length === 0 && (
         <div className="mt-3.5 flex justify-center">
           <button
             type="button"
@@ -316,62 +400,111 @@ export function CompressPdfTab({
         </div>
       )}
 
-      {selectedFile && (
+      {selectedFiles.length > 0 && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-6">
-          {/* Selected File Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 shrink-0 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                <FileText className="w-5 h-5" />
+          {/* Selected Files Toolbar */}
+          <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200/60 dark:border-slate-700/60 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 shrink-0 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-slate-900 dark:text-white text-sm sm:text-base truncate">
+                    {selectedFiles.length === 1
+                      ? selectedFiles[0].file.name
+                      : `បានជ្រើសឯកសារ PDF ចំនួន ${selectedFiles.length}`}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    ទំហំដើមសរុប៖ {formatBytes(totalSourceSize)} · {totalSourcePages} ទំព័រ
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3 className="font-semibold text-slate-900 dark:text-white text-sm sm:text-base truncate">
-                  {selectedFile.name}
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                  ទំហំដើម៖ {formatBytes(selectedFile.size)} · {pageCount} ទំព័រ
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <input
+                  ref={addFilesInputRef}
+                  type="file"
+                  multiple
+                  onChange={(e) => {
+                    if (e.target.files?.length) void appendPdfFiles(e.target.files, false);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => addFilesInputRef.current?.click()}
+                  className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>បន្ថែម PDF ច្រើន</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspace();
+                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
+                  }}
+                  className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>ការងារថ្មី</span>
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPreviewMode('original')}
-                className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <Eye className="w-4 h-4" />
-                <span>ពិនិត្យ PDF ពេញ</span>
-              </button>
-
-              <input
-                ref={changeFileInputRef}
-                type="file"
-                accept="application/pdf"
-                onChange={(e) => {
-                  if (e.target.files?.length) handleFileSelected(e.target.files);
-                  e.target.value = '';
-                }}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => changeFileInputRef.current?.click()}
-                className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-lg transition-colors whitespace-nowrap"
-              >
-                ផ្លាស់ប្តូរឯកសារ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetWorkspace();
-                  onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
-                }}
-                className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <FilePlus2 className="w-4 h-4" />
-                <span>ការងារថ្មី</span>
-              </button>
+            {/* Individual File Rows (manage pages / preview / remove) */}
+            <div className="divide-y divide-slate-200 dark:divide-slate-700/70 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 overflow-hidden">
+              {selectedFiles.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      #{idx + 1} · {item.file.name}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {formatBytes(item.file.size)} · {item.pageCount} ទំព័រ
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewTarget({ kind: 'original', itemId: item.id, initialView: 'grid' })
+                      }
+                      className="min-h-[36px] px-2.5 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>កែទំព័រ (លុប/បង្វិល/ទទេ)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewTarget({
+                          kind: 'original',
+                          itemId: item.id,
+                          initialView: 'single',
+                        })
+                      }
+                      className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>ពិនិត្យ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeSourceItem(item.id)}
+                      aria-label={`ដក ${item.file.name} ចេញ`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -476,87 +609,100 @@ export function CompressPdfTab({
             </div>
           )}
 
-          {/* Compression Result Banner */}
-          {result && (
-            <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1 text-center lg:text-left">
-                <div className="inline-flex items-center gap-2 text-emerald-900 dark:text-emerald-100 font-bold text-sm sm:text-base">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>បង្រួម និងរក្សាទុកលើវេបសាយរួចរាល់ (ទុកសិន)</span>
+          {/* Compression Results */}
+          {results.length > 0 && (
+            <div className="space-y-3">
+              {results.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-xl p-3.5">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-100 tabular-nums">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>បានបង្រួម {results.length} ឯកសារ និងរក្សាទុកលើវេបសាយរួចរាល់</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadAllZip}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FileArchive className="w-4 h-4" />
+                    <span>ទាញយកទាំងអស់ (ZIP)</span>
+                  </button>
                 </div>
-                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs sm:text-sm tabular-nums pt-0.5">
-                  <span className="text-slate-500 dark:text-slate-400 line-through">
-                    {formatBytes(result.oldSize)}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
-                    {formatBytes(result.newSize)}
-                  </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                    {result.savedPercent > 0
-                      ? `បង្រួមបាន ${result.savedPercent}%`
-                      : 'ឯកសារនេះមានទំហំតូចបំផុតរួចហើយ'}
-                  </span>
-                </div>
-              </div>
+              )}
 
-              <div className="grid grid-cols-2 sm:flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('compressed')}
-                  className="min-h-[42px] px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              {results.map((res, rIdx) => (
+                <div
+                  key={res.savedId || res.outName}
+                  className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
-                  <Eye className="w-4 h-4" />
-                  <span>ពិនិត្យលទ្ធផលពេញ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSharePdf(
-                      buildFileFromData(result.bytes, result.outName, 'application/pdf')
-                    )
-                  }
-                  className="min-h-[42px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>ចែករំលែក</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerFileDownload(result.bytes, result.outName, 'application/pdf')
-                  }
-                  className="min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>ទាញយក</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (result.savedId) {
-                      await onDeleteSavedRecord(result.savedId);
-                    }
-                    setResult(null);
-                  }}
-                  className="min-h-[42px] px-3.5 py-2 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>លុបចេញ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetWorkspace();
-                    onNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
-                  }}
-                  className="col-span-2 sm:col-span-1 min-h-[42px] px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <FilePlus2 className="w-4 h-4" />
-                  <span>បង្កើត ការងារថ្មី</span>
-                </button>
-              </div>
+                  <div className="space-y-1 text-center lg:text-left min-w-0">
+                    <div className="inline-flex items-center gap-2 text-emerald-900 dark:text-emerald-100 font-bold text-sm sm:text-base max-w-full">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="truncate">{res.outName}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs sm:text-sm tabular-nums pt-0.5">
+                      <span className="text-slate-500 dark:text-slate-400 line-through">
+                        {formatBytes(res.oldSize)}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+                        {formatBytes(res.newSize)}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        {res.savedPercent > 0
+                          ? `បង្រួមបាន ${res.savedPercent}%`
+                          : 'ឯកសារនេះមានទំហំតូចបំផុតរួចហើយ'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTarget({ kind: 'compressed', index: rIdx })}
+                      className="min-h-[42px] px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>ពិនិត្យលទ្ធផលពេញ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSharePdf(
+                          buildFileFromData(res.bytes, res.outName, 'application/pdf')
+                        )
+                      }
+                      className="min-h-[42px] px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>ចែករំលែក</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(res.bytes, res.outName, 'application/pdf')
+                      }
+                      className="min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>ទាញយក</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (res.savedId) {
+                          await onDeleteSavedRecord(res.savedId);
+                        }
+                        setResults((prev) => prev.filter((_, idx) => idx !== rIdx));
+                      }}
+                      className="min-h-[42px] px-3.5 py-2 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>លុបចេញ</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
@@ -566,7 +712,7 @@ export function CompressPdfTab({
               type="button"
               onClick={handleCompress}
               disabled={isCompressing}
-              className="w-full sm:w-auto min-h-[48px] px-6 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white text-sm sm:text-base font-semibold rounded-xl transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto min-h-[48px] px-6 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white text-sm sm:text-base font-semibold rounded-xl transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 tabular-nums"
             >
               {isCompressing ? (
                 <>
@@ -576,7 +722,11 @@ export function CompressPdfTab({
               ) : (
                 <>
                   <Minimize2 className="w-4 h-4" />
-                  <span>ចាប់ផ្តើមបង្រួមទំហំ PDF</span>
+                  <span>
+                    {selectedFiles.length > 1
+                      ? `ចាប់ផ្តើមបង្រួម PDF (${selectedFiles.length} ឯកសារ)`
+                      : 'ចាប់ផ្តើមបង្រួមទំហំ PDF'}
+                  </span>
                 </>
               )}
             </button>
@@ -584,65 +734,98 @@ export function CompressPdfTab({
         </div>
       )}
 
-      {previewMode === 'original' && selectedFile && (
+      {previewOriginalItem && previewTarget?.kind === 'original' && (
         <PdfPreviewModal
-          pdfSource={selectedFile}
-          fileName={selectedFile.name}
-          fileSize={selectedFile.size}
-          onShare={() => handleSharePdf(selectedFile)}
+          pdfSource={previewOriginalItem.file}
+          fileName={previewOriginalItem.file.name}
+          fileSize={previewOriginalItem.file.size}
+          initialView={previewTarget.initialView}
+          onShare={() => handleSharePdf(previewOriginalItem.file)}
           onDownload={() =>
-            triggerFileDownload(selectedFile, selectedFile.name, 'application/pdf')
+            triggerFileDownload(
+              previewOriginalItem.file,
+              previewOriginalItem.file.name,
+              'application/pdf'
+            )
           }
-          onUpdatePdf={(nextBytes) => {
-            const updatedFile = buildFileFromData(nextBytes, selectedFile.name, 'application/pdf');
-            setSelectedFile(updatedFile);
-            setResult(null);
+          onUpdatePdf={(nextBytes, nextPageCount) => {
+            const updatedFile = buildFileFromData(
+              nextBytes,
+              previewOriginalItem.file.name,
+              'application/pdf'
+            );
+            setSelectedFiles((prev) =>
+              prev.map((item) =>
+                item.id === previewOriginalItem.id
+                  ? { ...item, file: updatedFile, pageCount: nextPageCount }
+                  : item
+              )
+            );
+            setResults([]);
           }}
           onNotify={onNotify}
-          onClose={() => setPreviewMode(null)}
+          onClose={() => setPreviewTarget(null)}
         />
       )}
 
-      {previewMode === 'compressed' && result && (
+      {previewCompressedItem && previewTarget?.kind === 'compressed' && (
         <PdfPreviewModal
-          pdfSource={result.bytes}
-          fileName={result.outName}
-          fileSize={result.newSize}
+          pdfSource={previewCompressedItem.bytes}
+          fileName={previewCompressedItem.outName}
+          fileSize={previewCompressedItem.newSize}
+          initialView="single"
           onShare={() =>
-            handleSharePdf(buildFileFromData(result.bytes, result.outName, 'application/pdf'))
+            handleSharePdf(
+              buildFileFromData(
+                previewCompressedItem.bytes,
+                previewCompressedItem.outName,
+                'application/pdf'
+              )
+            )
           }
           onDownload={() =>
-            triggerFileDownload(result.bytes, result.outName, 'application/pdf')
+            triggerFileDownload(
+              previewCompressedItem.bytes,
+              previewCompressedItem.outName,
+              'application/pdf'
+            )
           }
-          onUpdatePdf={async (nextBytes) => {
+          onUpdatePdf={async (nextBytes, nextPageCount) => {
             const newSize = nextBytes.byteLength;
-            const savedBytes = result.oldSize - newSize;
+            const savedBytes = previewCompressedItem.oldSize - newSize;
             const savedPercent =
-              savedBytes > 0 ? Math.round((savedBytes / result.oldSize) * 100) : 0;
+              savedBytes > 0 ? Math.round((savedBytes / previewCompressedItem.oldSize) * 100) : 0;
             const nextId =
-              result.savedId || `compress-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+              previewCompressedItem.savedId ||
+              `compress-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const pdfBlob = new Blob([new Uint8Array(nextBytes)], { type: 'application/pdf' });
             await onSaveRecord({
               id: nextId,
               source: 'compress',
-              title: result.outName,
-              fileName: result.outName,
+              title: previewCompressedItem.outName,
+              fileName: previewCompressedItem.outName,
               mimeType: 'application/pdf',
               size: newSize,
-              pageCount,
+              pageCount: nextPageCount,
               createdAt: Date.now(),
               blob: pdfBlob,
             });
-            setResult({
-              ...result,
-              savedId: nextId,
-              bytes: nextBytes,
-              newSize,
-              savedPercent,
-            });
+            setResults((prev) =>
+              prev.map((r, idx) =>
+                idx === previewTarget.index
+                  ? {
+                      ...r,
+                      savedId: nextId,
+                      bytes: nextBytes,
+                      newSize,
+                      savedPercent,
+                    }
+                  : r
+              )
+            );
           }}
           onNotify={onNotify}
-          onClose={() => setPreviewMode(null)}
+          onClose={() => setPreviewTarget(null)}
         />
       )}
 

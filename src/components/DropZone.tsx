@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 
 interface DropZoneProps {
-  accept: string;
+  accept?: string;
   multiple?: boolean;
   onFilesSelected: (files: FileList) => void;
   title: string;
@@ -106,7 +106,7 @@ export function DropZone({
       <input
         ref={inputRef}
         type="file"
-        accept={accept}
+        accept={accept || undefined}
         multiple={multiple}
         onChange={handleChange}
         className="hidden"

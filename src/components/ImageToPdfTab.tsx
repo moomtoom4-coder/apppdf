@@ -32,6 +32,7 @@ import {
   createBlankPageFile,
   encodeImageForPdf,
   formatBytes,
+  isSupportedImageFile,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { COLOR_TONE_OPTIONS } from '../utils/scanUtils';
@@ -145,7 +146,7 @@ export function ImageToPdfTab({
   const handleFilesAdded = (fileList: FileList) => {
     const nextItems: SelectedImageItem[] = [];
     Array.from(fileList).forEach((file) => {
-      if (VALID_IMAGE_TYPES.has(file.type)) {
+      if (isSupportedImageFile(file)) {
         nextItems.push({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           file,
@@ -200,7 +201,7 @@ export function ImageToPdfTab({
   };
 
   const replaceImageAt = (index: number, newFile: File) => {
-    if (!VALID_IMAGE_TYPES.has(newFile.type)) {
+    if (!isSupportedImageFile(newFile)) {
       onNotify('សូមជ្រើសរើសឯកសាររូបភាព JPG, PNG ឬ WebP ប៉ុណ្ណោះ!', 'error');
       return;
     }
@@ -364,11 +365,11 @@ export function ImageToPdfTab({
       </div>
 
       <DropZone
-        accept="image/jpeg, image/png, image/webp"
+        accept="image/*"
         multiple
         onFilesSelected={handleFilesAdded}
         title="ចុចទីនេះ ឬទាញរូបភាពមកទម្លាក់"
-        subtitle="គាំទ្រឯកសារប្រភេទ JPG, PNG, WebP"
+        subtitle="គាំទ្រការជ្រើសរើសរូបភាព JPG, PNG, WebP ច្រើនក្នុងពេលតែមួយ"
         accentColor="blue"
         icon={<UploadCloud className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
@@ -502,7 +503,7 @@ export function ImageToPdfTab({
               <input
                 ref={addMoreInputRef}
                 type="file"
-                accept="image/jpeg, image/png, image/webp"
+                accept="image/*"
                 multiple
                 onChange={(e) => {
                   if (e.target.files?.length) handleFilesAdded(e.target.files);
@@ -824,7 +825,7 @@ export function ImageToPdfTab({
           onDownload={() =>
             triggerFileDownload(generatedPdf.bytes, generatedPdf.fileName, 'application/pdf')
           }
-          onUpdatePdf={async (nextBytes) => {
+          onUpdatePdf={async (nextBytes, nextPageCount) => {
             const nextId =
               generatedPdf.savedId ||
               `img2pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -836,7 +837,7 @@ export function ImageToPdfTab({
               fileName: generatedPdf.fileName,
               mimeType: 'application/pdf',
               size: nextBytes.byteLength,
-              pageCount: generatedPdf.pageCount,
+              pageCount: nextPageCount,
               createdAt: Date.now(),
               blob: pdfBlob,
             });
@@ -845,6 +846,7 @@ export function ImageToPdfTab({
               savedId: nextId,
               bytes: nextBytes,
               size: nextBytes.byteLength,
+              pageCount: nextPageCount,
             });
           }}
           onNotify={onNotify}

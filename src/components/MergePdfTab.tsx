@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
   Download,
   Eye,
@@ -9,6 +10,7 @@ import {
   FileText,
   FolderCheck,
   Layers,
+  LayoutGrid,
   Loader2,
   Plus,
   Share2,
@@ -24,6 +26,7 @@ import {
 } from '../types';
 import {
   formatBytes,
+  isPdfFile,
   mergePdfDocuments,
   parsePageRange,
   pdfjsLib,
@@ -55,13 +58,17 @@ export function MergePdfTab({
   const [outputName, setOutputName] = useState<string>('merged_pdfs');
   const [pageSizeMode, setPageSizeMode] = useState<MergePageSizeMode>('original');
   const [showSavedPicker, setShowSavedPicker] = useState<boolean>(false);
+  const [selectedSavedIds, setSelectedSavedIds] = useState<string[]>([]);
 
   const [isMerging, setIsMerging] = useState<boolean>(false);
   const [statusText, setStatusText] = useState<string>('');
   const [progressPercent, setProgressPercent] = useState<number>(0);
   const [mergedResult, setMergedResult] = useState<MergedPdfResult | null>(null);
 
-  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    id: string;
+    initialView: 'single' | 'grid';
+  } | null>(null);
   const [showMergedPreview, setShowMergedPreview] = useState<boolean>(false);
   const [sharePayload, setSharePayload] = useState<{ files: File[]; title: string } | null>(null);
 
@@ -72,10 +79,11 @@ export function MergePdfTab({
     setOutputName('merged_pdfs');
     setPageSizeMode('original');
     setShowSavedPicker(false);
+    setSelectedSavedIds([]);
     setStatusText('');
     setProgressPercent(0);
     setMergedResult(null);
-    setPreviewItemId(null);
+    setPreviewState(null);
     setShowMergedPreview(false);
   }, []);
 
@@ -85,9 +93,7 @@ export function MergePdfTab({
   }, [resetNonce, resetWorkspace]);
 
   const appendPdfFiles = async (files: File[]) => {
-    const validPdfs = files.filter(
-      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-    );
+    const validPdfs = files.filter(isPdfFile);
 
     if (validPdfs.length === 0) {
       onNotify('សូមជ្រើសរើសឯកសារប្រភេទ PDF ប៉ុណ្ណោះ!', 'error');
@@ -130,9 +136,21 @@ export function MergePdfTab({
     void appendPdfFiles(Array.from(fileList));
   };
 
-  const handleAddFromSaved = async (record: SavedFileRecord) => {
-    const file = buildFileFromData(record.blob, record.fileName, 'application/pdf');
-    await appendPdfFiles([file]);
+  const toggleSavedSelection = (id: string) => {
+    setSelectedSavedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleAddSelectedFromSaved = async () => {
+    if (selectedSavedIds.length === 0) return;
+    const chosenRecords = savedPdfRecords.filter((rec) => selectedSavedIds.includes(rec.id));
+    const files = chosenRecords.map((rec) =>
+      buildFileFromData(rec.blob, rec.fileName, 'application/pdf')
+    );
+    await appendPdfFiles(files);
+    setSelectedSavedIds([]);
+    setShowSavedPicker(false);
   };
 
   const moveItem = (index: number, direction: -1 | 1) => {
@@ -164,6 +182,7 @@ export function MergePdfTab({
     setPdfItems([]);
     setMergedResult(null);
     setShowSavedPicker(false);
+    setSelectedSavedIds([]);
   };
 
   const handleSharePdf = async (file: File) => {
@@ -264,7 +283,9 @@ export function MergePdfTab({
     }
   };
 
-  const activePreviewItem = pdfItems.find((item) => item.id === previewItemId) || null;
+  const activePreviewItem = previewState
+    ? pdfItems.find((item) => item.id === previewState.id) || null
+    : null;
 
   return (
     <section
@@ -282,16 +303,15 @@ export function MergePdfTab({
           ផ្តុំឯកសារ PDF ច្រើន ទៅជាឯកសារ PDF តែមួយ
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm leading-relaxed">
-          ជ្រើសរើសឯកសារ PDF ច្រើន តម្រៀបលំដាប់ ជ្រើសទំព័រ ពិនិត្យពេញ រួចផ្តុំបញ្ចូលគ្នាដោយរក្សាគុណភាពច្បាស់ ១០០% (មិនកែឯកសារដើម)។
+          ជ្រើសរើស PDF ច្រើនក្នុងពេលតែមួយ លុប បង្វិល ឬបន្ថែមទំព័រទទេក្នុងឯកសារនីមួយៗ រួចផ្តុំបញ្ចូលគ្នាដោយរក្សាគុណភាពច្បាស់ ១០០%។
         </p>
       </div>
 
       <DropZone
-        accept="application/pdf"
         multiple
         onFilesSelected={handleFilesSelected}
         title="ចុចទីនេះ ឬទាញឯកសារ PDF ច្រើនមកទម្លាក់"
-        subtitle="គាំទ្រឯកសារ .PDF (អាចជ្រើសម្តងច្រើនឯកសារ)"
+        subtitle="ជ្រើស .PDF ច្រើនក្នុងពេលតែមួយ (លើទូរស័ព្ទ៖ ចុចសង្កត់លើឯកសារ ១ ដើម្បីធីកជ្រើសច្រើន)"
         accentColor="teal"
         icon={<Layers className="w-6 h-6 sm:w-7 sm:h-7" />}
       />
@@ -305,7 +325,7 @@ export function MergePdfTab({
             className="min-h-[42px] px-4 py-2 rounded-xl border border-teal-200 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100/80 dark:hover:bg-teal-900/50 text-teal-700 dark:text-teal-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap tabular-nums"
           >
             <FolderCheck className="w-4 h-4 shrink-0" />
-            <span>បន្ថែមពី ឯកសាររក្សាទុក ({savedPdfRecords.length})</span>
+            <span>ជ្រើសច្រើនពី ឯកសាររក្សាទុក ({savedPdfRecords.length})</span>
           </button>
         )}
         {onOpenNewWorkModal && pdfItems.length === 0 && (
@@ -320,45 +340,90 @@ export function MergePdfTab({
         )}
       </div>
 
-      {/* Inline Picker from Saved PDFs */}
+      {/* Multi-Select Picker from Saved PDFs */}
       {showSavedPicker && savedPdfRecords.length > 0 && (
-        <div className="mt-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+        <div className="mt-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
-              ជ្រើសរើស PDF ពី «ឯកសាររក្សាទុក» ដើម្បីផ្តុំបន្ថែម៖
+              ធីកជ្រើសរើស PDF ច្រើនពី «ឯកសាររក្សាទុក» ក្នុងពេលតែមួយ៖
             </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedSavedIds.length === savedPdfRecords.length) {
+                    setSelectedSavedIds([]);
+                  } else {
+                    setSelectedSavedIds(savedPdfRecords.map((r) => r.id));
+                  }
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70"
+              >
+                {selectedSavedIds.length === savedPdfRecords.length
+                  ? 'ដកការជ្រើសទាំងអស់'
+                  : 'ជ្រើសទាំងអស់'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSavedPicker(false)}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+              >
+                បិទ
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+            {savedPdfRecords.map((rec) => {
+              const checked = selectedSavedIds.includes(rec.id);
+              return (
+                <button
+                  key={rec.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  onClick={() => toggleSavedSelection(rec.id)}
+                  className={`min-h-[50px] text-left px-3 py-2 rounded-lg border transition-colors flex items-center justify-between gap-2.5 ${
+                    checked
+                      ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-400 dark:hover:border-teal-600'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                        checked
+                          ? 'bg-teal-600 border-teal-600 text-white'
+                          : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800'
+                      }`}
+                    >
+                      {checked && <Check className="w-3.5 h-3.5" />}
+                    </span>
+                    <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        {rec.fileName}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {rec.pageCount} ទំព័រ · {formatBytes(rec.size)}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => setShowSavedPicker(false)}
-              className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+              disabled={selectedSavedIds.length === 0}
+              onClick={() => void handleAddSelectedFromSaved()}
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-45 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 tabular-nums"
             >
-              បិទ
+              <Plus className="w-4 h-4" />
+              <span>បន្ថែមឯកសារដែលបានជ្រើស ({selectedSavedIds.length})</span>
             </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5">
-            {savedPdfRecords.map((rec) => (
-              <button
-                key={rec.id}
-                type="button"
-                onClick={() => void handleAddFromSaved(rec)}
-                className="min-h-[48px] text-left px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-400 dark:hover:border-teal-600 transition-colors flex items-center justify-between gap-2.5"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileText className="w-4 h-4 text-rose-500 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                      {rec.fileName}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      {rec.pageCount} ទំព័រ · {formatBytes(rec.size)}
-                    </p>
-                  </div>
-                </div>
-                <span className="text-xs font-semibold text-teal-600 dark:text-teal-400 shrink-0">
-                  + បន្ថែម
-                </span>
-              </button>
-            ))}
           </div>
         </div>
       )}
@@ -414,7 +479,6 @@ export function MergePdfTab({
               <input
                 ref={addMoreInputRef}
                 type="file"
-                accept="application/pdf"
                 multiple
                 onChange={(e) => {
                   if (e.target.files?.length) handleFilesSelected(e.target.files);
@@ -428,7 +492,7 @@ export function MergePdfTab({
                 className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm font-medium text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                <span>បន្ថែម PDF</span>
+                <span>បន្ថែម PDF ច្រើន</span>
               </button>
               <button
                 type="button"
@@ -469,7 +533,7 @@ export function MergePdfTab({
                 key={item.id}
                 className="p-3.5 sm:p-4 bg-white dark:bg-slate-900 flex flex-col gap-3 transition-colors"
               >
-                <div className="flex items-start sm:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                     <div className="w-9 h-9 shrink-0 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-bold text-xs sm:text-sm tabular-nums flex items-center justify-center">
                       #{index + 1}
@@ -501,8 +565,8 @@ export function MergePdfTab({
                     </div>
                   </div>
 
-                  {/* Reorder / Preview / Remove Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  {/* Reorder / Manage Pages / Preview / Remove Actions */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => moveItem(index, -1)}
@@ -525,13 +589,22 @@ export function MergePdfTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPreviewItemId(item.id)}
+                      onClick={() => setPreviewState({ id: item.id, initialView: 'grid' })}
+                      title="លុប · បង្វិល · បន្ថែមទំព័រទទេ"
+                      className="min-h-[38px] px-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/70 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                      <span>កែទំព័រ (លុប/បង្វិល/ទទេ)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewState({ id: item.id, initialView: 'single' })}
                       title="ពិនិត្យ PDF ពេញ"
                       aria-label={`ពិនិត្យឯកសារទី ${index + 1}`}
                       className="min-h-[38px] px-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                     >
-                      <Eye className="w-4 h-4 shrink-0" />
-                      <span className="hidden sm:inline">ពិនិត្យ</span>
+                      <Eye className="w-3.5 h-3.5 shrink-0" />
+                      <span>ពិនិត្យ</span>
                     </button>
                     <button
                       type="button"
@@ -693,11 +766,12 @@ export function MergePdfTab({
         </div>
       )}
 
-      {activePreviewItem && (
+      {activePreviewItem && previewState && (
         <PdfPreviewModal
           pdfSource={activePreviewItem.file}
           fileName={activePreviewItem.name}
           fileSize={activePreviewItem.size}
+          initialView={previewState.initialView}
           onShare={() => handleSharePdf(activePreviewItem.file)}
           onDownload={() =>
             triggerFileDownload(
@@ -706,7 +780,7 @@ export function MergePdfTab({
               'application/pdf'
             )
           }
-          onUpdatePdf={(nextBytes) => {
+          onUpdatePdf={(nextBytes, nextPageCount) => {
             const updatedFile = buildFileFromData(
               nextBytes,
               activePreviewItem.name,
@@ -715,14 +789,20 @@ export function MergePdfTab({
             setPdfItems((prev) =>
               prev.map((item) =>
                 item.id === activePreviewItem.id
-                  ? { ...item, file: updatedFile, size: updatedFile.size }
+                  ? {
+                      ...item,
+                      file: updatedFile,
+                      size: updatedFile.size,
+                      pageCount: nextPageCount,
+                      pageRange: nextPageCount !== item.pageCount ? '' : item.pageRange,
+                    }
                   : item
               )
             );
             setMergedResult(null);
           }}
           onNotify={onNotify}
-          onClose={() => setPreviewItemId(null)}
+          onClose={() => setPreviewState(null)}
         />
       )}
 
@@ -743,7 +823,7 @@ export function MergePdfTab({
               'application/pdf'
             )
           }
-          onUpdatePdf={async (nextBytes) => {
+          onUpdatePdf={async (nextBytes, nextPageCount) => {
             const nextId =
               mergedResult.savedId ||
               `merge-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -755,7 +835,7 @@ export function MergePdfTab({
               fileName: mergedResult.fileName,
               mimeType: 'application/pdf',
               size: nextBytes.byteLength,
-              pageCount: mergedResult.pageCount,
+              pageCount: nextPageCount,
               createdAt: Date.now(),
               blob: pdfBlob,
             });
@@ -764,6 +844,7 @@ export function MergePdfTab({
               savedId: nextId,
               bytes: nextBytes,
               size: nextBytes.byteLength,
+              pageCount: nextPageCount,
             });
           }}
           onNotify={onNotify}

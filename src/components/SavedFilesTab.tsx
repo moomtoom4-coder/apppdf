@@ -378,11 +378,12 @@ export function SavedFilesTab({
               previewPdfRecord.record.mimeType
             )
           }
-          onUpdatePdf={async (nextBytes) => {
+          onUpdatePdf={async (nextBytes, nextPageCount) => {
             const pdfBlob = new Blob([new Uint8Array(nextBytes)], { type: 'application/pdf' });
             const updatedRecord: SavedFileRecord = {
               ...previewPdfRecord.record,
               size: nextBytes.byteLength,
+              pageCount: nextPageCount,
               blob: pdfBlob,
             };
             await onSaveRecord(updatedRecord);
