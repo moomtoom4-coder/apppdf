@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { PDFDocument } from 'pdf-lib';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,17 +31,32 @@ import {
   createBlankPageFile,
   encodeImageForPdf,
   formatBytes,
+  getPdfLib,
   isSupportedImageFile,
+  mapWithConcurrency,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
-import { DocumentScanModal } from './DocumentScanModal';
 import { DropZone } from './DropZone';
-import { FullscreenPreviewModal, PreviewGalleryItem } from './FullscreenPreviewModal';
-import { EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
-import { PdfPreviewModal } from './PdfPreviewModal';
-import { ShareSheetModal } from './ShareSheetModal';
+import type { PreviewGalleryItem } from './FullscreenPreviewModal';
+import type { EditedImageOutput } from './ImageEditorModal';
+
+const DocumentScanModal = lazy(() =>
+  import('./DocumentScanModal').then((m) => ({ default: m.DocumentScanModal }))
+);
+const FullscreenPreviewModal = lazy(() =>
+  import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
+);
+const ImageEditorModal = lazy(() =>
+  import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
+);
+const PdfPreviewModal = lazy(() =>
+  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
+const ShareSheetModal = lazy(() =>
+  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
+);
 
 interface ImageToPdfTabProps {
   workSignal?: { nonce: number; mode: 'reset' | 'scan' | 'blank' };
@@ -51,8 +65,6 @@ interface ImageToPdfTabProps {
   onSaveRecord: (record: SavedFileRecord) => Promise<void>;
   onDeleteSavedRecord: (id: string) => Promise<void>;
 }
-
-const VALID_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export function ImageToPdfTab({
   workSignal,
@@ -258,10 +270,13 @@ export function ImageToPdfTab({
     setIsConverting(true);
 
     try {
+      const [{ PDFDocument }, encodedImages] = await Promise.all([
+        getPdfLib(),
+        mapWithConcurrency(images, 3, (item) => encodeImageForPdf(item.file, tonePreset)),
+      ]);
       const pdfDoc = await PDFDocument.create();
 
-      for (const item of images) {
-        const { bytes, type } = await encodeImageForPdf(item.file, tonePreset);
+      for (const { bytes, type } of encodedImages) {
         const embeddedImage =
           type === 'image/png' ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
 
@@ -589,6 +604,8 @@ export function ImageToPdfTab({
                   <img
                     src={img.url}
                     alt={img.name}
+                    decoding="async"
+                    loading="lazy"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain"
                   />
@@ -762,7 +779,8 @@ export function ImageToPdfTab({
         </div>
       )}
 
-      {previewIndex !== null && images[previewIndex] && (
+      <Suspense fallback={null}>
+        {previewIndex !== null && images[previewIndex] && (
         <FullscreenPreviewModal
           items={galleryItems}
           currentIndex={previewIndex}
@@ -862,6 +880,7 @@ export function ImageToPdfTab({
           onNotify={onNotify}
         />
       )}
+      </Suspense>
     </section>
   );
 }

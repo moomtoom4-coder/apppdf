@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -26,16 +26,22 @@ import {
 } from '../types';
 import {
   formatBytes,
+  getPdfJs,
   isPdfFile,
+  mapWithConcurrency,
   mergePdfDocuments,
   parsePageRange,
-  pdfjsLib,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import { PdfPreviewModal } from './PdfPreviewModal';
-import { ShareSheetModal } from './ShareSheetModal';
+
+const PdfPreviewModal = lazy(() =>
+  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
+const ShareSheetModal = lazy(() =>
+  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
+);
 
 interface MergePdfTabProps {
   resetNonce?: number;
@@ -100,26 +106,29 @@ export function MergePdfTab({
       return;
     }
 
-    const loadedItems: MergePdfItem[] = [];
+    const pdfjsLib = await getPdfJs();
     let failedCount = 0;
 
-    for (const file of validPdfs) {
+    const results = await mapWithConcurrency(validPdfs, 4, async (file) => {
       try {
         const buffer = await file.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
-        loadedItems.push({
+        const doc = await pdfjsLib.getDocument({ data: buffer, disableFontFace: true }).promise;
+        return {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           file,
           name: file.name,
           size: file.size,
           pageCount: doc.numPages,
           pageRange: '',
-        });
+        } as MergePdfItem;
       } catch (err) {
         console.error(`Failed reading PDF ${file.name}:`, err);
         failedCount++;
+        return null;
       }
-    }
+    });
+
+    const loadedItems = results.filter((item): item is MergePdfItem => item !== null);
 
     if (loadedItems.length > 0) {
       setPdfItems((prev) => [...prev, ...loadedItems]);
@@ -766,6 +775,7 @@ export function MergePdfTab({
         </div>
       )}
 
+      <Suspense fallback={null}>
       {activePreviewItem && previewState && (
         <PdfPreviewModal
           pdfSource={activePreviewItem.file}
@@ -860,6 +870,7 @@ export function MergePdfTab({
           onNotify={onNotify}
         />
       )}
+      </Suspense>
     </section>
   );
 }

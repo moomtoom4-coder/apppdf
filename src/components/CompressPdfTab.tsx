@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import JSZip from 'jszip';
-import { PDFDocument } from 'pdf-lib';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -28,16 +26,24 @@ import {
 } from '../types';
 import {
   formatBytes,
+  getJsZip,
+  getPdfJs,
+  getPdfLib,
   getSafePdfRenderScale,
   isPdfFile,
-  pdfjsLib,
+  mapWithConcurrency,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import { PdfPreviewModal } from './PdfPreviewModal';
-import { ShareSheetModal } from './ShareSheetModal';
+
+const PdfPreviewModal = lazy(() =>
+  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
+const ShareSheetModal = lazy(() =>
+  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
+);
 
 interface CompressPdfTabProps {
   resetNonce?: number;
@@ -131,23 +137,29 @@ export function CompressPdfTab({
       return;
     }
 
-    const loaded: SelectedCompressItem[] = [];
+    const pdfjsLib = await getPdfJs();
     let failedCount = 0;
 
-    for (const file of validPdfs) {
+    const loadedList = await mapWithConcurrency(validPdfs, 4, async (file) => {
       try {
         const arrayBuffer = await file.arrayBuffer();
-        const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        loaded.push({
+        const loadedDoc = await pdfjsLib.getDocument({
+          data: arrayBuffer,
+          disableFontFace: true,
+        }).promise;
+        return {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           file,
           pageCount: loadedDoc.numPages,
-        });
+        } as SelectedCompressItem;
       } catch (error) {
         console.error(`Failed loading PDF ${file.name}:`, error);
         failedCount++;
+        return null;
       }
-    }
+    });
+
+    const loaded = loadedList.filter((item): item is SelectedCompressItem => item !== null);
 
     if (failedCount > 0) {
       onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន!`, 'error');
@@ -207,6 +219,7 @@ export function CompressPdfTab({
     const nextResults: CompressionResult[] = [];
 
     try {
+      const [{ PDFDocument }, pdfjsLib] = await Promise.all([getPdfLib(), getPdfJs()]);
       for (let fIdx = 0; fIdx < selectedFiles.length; fIdx++) {
         const entry = selectedFiles[fIdx];
         const arrayBuffer = await entry.file.arrayBuffer();
@@ -335,11 +348,12 @@ export function CompressPdfTab({
     if (results.length === 0) return;
     onNotify('កំពុងខ្ចប់ឯកសារ PDF ជា ZIP...', 'info');
     try {
+      const JSZip = await getJsZip();
       const zip = new JSZip();
       results.forEach((res) => {
         zip.file(res.outName, res.bytes);
       });
-      const blob = await zip.generateAsync({ type: 'blob' });
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       triggerFileDownload(blob, 'compressed_pdfs.zip', 'application/zip');
       onNotify('ទាញយក ZIP បានជោគជ័យ!', 'success');
     } catch (error) {
@@ -734,6 +748,7 @@ export function CompressPdfTab({
         </div>
       )}
 
+      <Suspense fallback={null}>
       {previewOriginalItem && previewTarget?.kind === 'original' && (
         <PdfPreviewModal
           pdfSource={previewOriginalItem.file}
@@ -837,6 +852,7 @@ export function CompressPdfTab({
           onNotify={onNotify}
         />
       )}
+      </Suspense>
     </section>
   );
 }

@@ -21,9 +21,10 @@ import { ToastType } from '../types';
 import {
   deletePdfPage,
   formatBytes,
+  getPdfJs,
   getSafePdfRenderScale,
   insertBlankPageInPdf,
-  pdfjsLib,
+  mapWithConcurrency,
   replacePdfPageWithImage,
   rotatePdfPage,
 } from '../utils/pdfUtils';
@@ -67,6 +68,7 @@ export function PdfPreviewModal({
 
   const preservePageRef = useRef<number | null>(null);
   const thumbsRef = useRef<Record<number, string>>({});
+  const thumbDocRef = useRef<PDFDocumentProxy | null>(null);
   thumbsRef.current = thumbnails;
 
   useEffect(() => {
@@ -85,12 +87,22 @@ export function PdfPreviewModal({
     const load = async () => {
       setIsLoading(true);
       try {
-        const buffer =
+        const [pdfjsLib, buffer] = await Promise.all([
+          getPdfJs(),
           pdfSource instanceof File
-            ? await pdfSource.arrayBuffer()
-            : pdfSource.slice().buffer;
+            ? pdfSource.arrayBuffer()
+            : Promise.resolve(pdfSource.slice().buffer),
+        ]);
         const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
         if (cancelled) return;
+
+        // Clear cached thumbnails only when a new pdfDoc is loaded
+        if (thumbDocRef.current !== doc) {
+          Object.values(thumbsRef.current).forEach((u) => URL.revokeObjectURL(u));
+          setThumbnails({});
+          thumbDocRef.current = null;
+        }
+
         setPdfDoc(doc);
         setTotalPages(doc.numPages);
         const targetPage = preservePageRef.current
@@ -110,108 +122,132 @@ export function PdfPreviewModal({
     };
   }, [pdfSource]);
 
-  // Single-page Ultra-HD 4.0x PNG render
+  // Progressive 2-stage page render: fast 1.5x preview first (~50ms), then seamless 4.0x Ultra-HD PNG upgrade
   useEffect(() => {
     if (!pdfDoc || viewMode !== 'single') return;
     let cancelled = false;
-    let createdUrl = '';
+    const createdUrls: string[] = [];
+
+    const renderScalePass = async (
+      page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>,
+      requestedScale: number,
+      mime: 'image/jpeg' | 'image/png',
+      quality?: number
+    ): Promise<string | null> => {
+      const baseViewport = page.getViewport({ scale: 1 });
+      const safeScale = getSafePdfRenderScale(
+        baseViewport.width,
+        baseViewport.height,
+        requestedScale
+      );
+      const viewport = page.getViewport({ scale: safeScale });
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      if (cancelled) {
+        canvas.width = 0;
+        canvas.height = 0;
+        return null;
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, mime, quality)
+      );
+      canvas.width = 0;
+      canvas.height = 0;
+      if (!blob || cancelled) return null;
+
+      const url = URL.createObjectURL(blob);
+      createdUrls.push(url);
+      return url;
+    };
 
     const render = async () => {
       setIsLoading(true);
       try {
         const safePageNum = Math.min(pdfDoc.numPages, Math.max(1, currentPage));
         const page = await pdfDoc.getPage(safePageNum);
-        const baseViewport = page.getViewport({ scale: 1 });
-        const safeScale = getSafePdfRenderScale(baseViewport.width, baseViewport.height, 4.0);
-        const viewport = page.getViewport({ scale: safeScale });
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
 
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-
-        await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-        if (cancelled) {
-          canvas.width = 0;
-          canvas.height = 0;
-          return;
+        // Stage 1: instant fast preview so switching/opening pages has near-zero wait
+        const fastUrl = await renderScalePass(page, 1.5, 'image/jpeg', 0.86);
+        if (cancelled) return;
+        if (fastUrl) {
+          setPageUrl(fastUrl);
+          setIsLoading(false);
         }
 
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, 'image/png')
-        );
-        canvas.width = 0;
-        canvas.height = 0;
-        if (!blob || cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
-        setPageUrl(createdUrl);
+        // Stage 2: seamless Ultra-HD 4.0x lossless PNG upgrade in background
+        const hdUrl = await renderScalePass(page, 4.0, 'image/png');
+        if (cancelled) return;
+        if (hdUrl) {
+          setPageUrl(hdUrl);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     };
 
-    render();
+    void render();
     return () => {
       cancelled = true;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [pdfDoc, currentPage, viewMode]);
 
-  // Grid-mode lightweight thumbnails render
+  // Grid-mode fast parallel thumbnails (cached for the active pdfDoc)
   useEffect(() => {
     if (!pdfDoc || viewMode !== 'grid') return;
+    if (thumbDocRef.current === pdfDoc && Object.keys(thumbsRef.current).length >= pdfDoc.numPages) {
+      return;
+    }
+
     let cancelled = false;
-    const localUrls: string[] = [];
+    thumbDocRef.current = pdfDoc;
+    const pageNumbers = Array.from({ length: pdfDoc.numPages }, (_, idx) => idx + 1);
 
-    setThumbnails((prev) => {
-      Object.values(prev).forEach((u) => URL.revokeObjectURL(u));
-      return {};
-    });
+    const renderThumb = async (pageNum: number) => {
+      if (cancelled || thumbsRef.current[pageNum]) return;
+      try {
+        const page = await pdfDoc.getPage(pageNum);
+        const base = page.getViewport({ scale: 1 });
+        const targetScale = Math.min(0.65, 220 / Math.max(1, base.width));
+        const viewport = page.getViewport({ scale: Math.max(0.2, targetScale) });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
 
-    const renderAllThumbs = async () => {
-      setIsLoading(false);
-      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
-        if (cancelled) break;
-        try {
-          const page = await pdfDoc.getPage(pageNum);
-          const base = page.getViewport({ scale: 1 });
-          const targetScale = Math.min(0.85, 320 / Math.max(1, base.width));
-          const viewport = page.getViewport({ scale: Math.max(0.25, targetScale) });
-          const canvas = document.createElement('canvas');
-          const ctx = canvas.getContext('2d');
-          if (!ctx) continue;
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 
-          canvas.width = Math.max(1, Math.round(viewport.width));
-          canvas.height = Math.max(1, Math.round(viewport.height));
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', 0.78)
+        );
+        canvas.width = 0;
+        canvas.height = 0;
 
-          const blob = await new Promise<Blob | null>((resolve) =>
-            canvas.toBlob(resolve, 'image/jpeg', 0.85)
-          );
-          canvas.width = 0;
-          canvas.height = 0;
-
-          if (!blob || cancelled) continue;
-          const url = URL.createObjectURL(blob);
-          localUrls.push(url);
-          setThumbnails((prev) => ({ ...prev, [pageNum]: url }));
-        } catch (err) {
-          console.error(`Thumb render failed on page ${pageNum}:`, err);
-        }
+        if (!blob || cancelled) return;
+        const url = URL.createObjectURL(blob);
+        setThumbnails((prev) => ({ ...prev, [pageNum]: url }));
+      } catch (err) {
+        console.error(`Thumb render failed on page ${pageNum}:`, err);
       }
     };
 
-    void renderAllThumbs();
+    void mapWithConcurrency(pageNumbers, 3, renderThumb);
     return () => {
       cancelled = true;
-      localUrls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [pdfDoc, viewMode]);
 
@@ -453,6 +489,7 @@ export function PdfPreviewModal({
                     src={pageUrl}
                     alt={`${fileName} ទំព័រទី ${currentPage}`}
                     draggable={false}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="max-w-full max-h-[70vh] object-contain rounded shadow-lg select-none"
                   />
@@ -553,6 +590,8 @@ export function PdfPreviewModal({
                             <img
                               src={thumbUrl}
                               alt={`ទំព័រទី ${pageNum}`}
+                              decoding="async"
+                              loading="lazy"
                               referrerPolicy="no-referrer"
                               className="max-w-full max-h-full object-contain rounded"
                             />

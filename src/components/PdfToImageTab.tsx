@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import JSZip from 'jszip';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   CheckCircle2,
@@ -21,19 +20,32 @@ import { ColorTonePreset, RenderedPageItem, SavedFileRecord, ToastType } from '.
 import {
   createBlankPageFile,
   formatBytes,
+  getJsZip,
+  getPdfJs,
   getSafePdfRenderScale,
   isPdfFile,
-  pdfjsLib,
+  mapWithConcurrency,
   rotateImageBlob90,
   triggerFileDownload,
 } from '../utils/pdfUtils';
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
-import { FullscreenPreviewModal, PreviewGalleryItem } from './FullscreenPreviewModal';
-import { EditedImageOutput, ImageEditorModal } from './ImageEditorModal';
-import { PdfPreviewModal } from './PdfPreviewModal';
-import { ShareSheetModal } from './ShareSheetModal';
+import type { PreviewGalleryItem } from './FullscreenPreviewModal';
+import type { EditedImageOutput } from './ImageEditorModal';
+
+const FullscreenPreviewModal = lazy(() =>
+  import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
+);
+const ImageEditorModal = lazy(() =>
+  import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal }))
+);
+const PdfPreviewModal = lazy(() =>
+  import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
+const ShareSheetModal = lazy(() =>
+  import('./ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
+);
 
 interface PdfToImageTabProps {
   resetNonce?: number;
@@ -201,9 +213,10 @@ export function PdfToImageTab({
       }
 
       const bundleBase = getBundleBaseName(entries);
+      const JSZip = await getJsZip();
       const zip = new JSZip();
       nextPages.forEach((item) => zip.file(item.fileName, item.blob));
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       const newSavedId = `pdf2img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
       await onSaveRecord({
@@ -245,26 +258,29 @@ export function PdfToImageTab({
       return;
     }
 
-    const newEntries: LoadedPdfEntry[] = [];
+    const pdfjsLib = await getPdfJs();
     let failedCount = 0;
 
-    for (const file of validFiles) {
+    const results = await mapWithConcurrency(validFiles, 4, async (file) => {
       try {
         const arrayBuffer = await file.arrayBuffer();
         const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        newEntries.push({
+        return {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
           file,
           doc: loadedDoc,
           name: file.name,
           size: file.size,
           pageCount: loadedDoc.numPages,
-        });
+        } as LoadedPdfEntry;
       } catch (error) {
         console.error(`Failed loading PDF ${file.name}:`, error);
         failedCount++;
+        return null;
       }
-    }
+    });
+
+    const newEntries = results.filter((item): item is LoadedPdfEntry => item !== null);
 
     if (failedCount > 0) {
       onNotify(
@@ -288,9 +304,10 @@ export function PdfToImageTab({
   const syncUpdatedPagesToSaved = async (updatedPages: RenderedPageItem[]) => {
     if (!savedRecordId || updatedPages.length === 0) return;
     const bundleBase = getBundleBaseName(loadedPdfs);
+    const JSZip = await getJsZip();
     const zip = new JSZip();
     updatedPages.forEach((p) => zip.file(p.fileName, p.blob));
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
     await onSaveRecord({
       id: savedRecordId,
       source: 'pdf2img',
@@ -421,11 +438,12 @@ export function PdfToImageTab({
   };
 
   const buildZipBlob = async () => {
+    const JSZip = await getJsZip();
     const zip = new JSZip();
     renderedPages.forEach((item) => {
       zip.file(item.fileName, item.blob);
     });
-    return zip.generateAsync({ type: 'blob' });
+    return zip.generateAsync({ type: 'blob', compression: 'STORE' });
   };
 
   const handleDownloadAllZip = async () => {
@@ -768,6 +786,8 @@ export function PdfToImageTab({
                     <img
                       src={page.url}
                       alt={`ទំព័រទី ${index + 1}`}
+                      decoding="async"
+                      loading="lazy"
                       referrerPolicy="no-referrer"
                       className="max-h-full max-w-full object-contain rounded shadow-xs"
                     />
@@ -853,6 +873,7 @@ export function PdfToImageTab({
         </div>
       )}
 
+      <Suspense fallback={null}>
       {organizingEntry && (
         <PdfPreviewModal
           pdfSource={organizingEntry.file}
@@ -875,7 +896,10 @@ export function PdfToImageTab({
               organizingEntry.name,
               'application/pdf'
             );
-            const buffer = nextBytes.slice().buffer;
+            const [pdfjsLib, buffer] = await Promise.all([
+              getPdfJs(),
+              Promise.resolve(nextBytes.slice().buffer),
+            ]);
             const reloadedDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
             const updatedEntries = loadedPdfs.map((entry) =>
               entry.id === organizingEntry.id
@@ -955,6 +979,7 @@ export function PdfToImageTab({
           onNotify={onNotify}
         />
       )}
+      </Suspense>
     </section>
   );
 }

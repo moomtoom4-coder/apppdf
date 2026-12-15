@@ -90,8 +90,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -116,6 +115,31 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('/node_modules/lucide-react/')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('/node_modules/pdf-lib/')) {
+              return 'vendor-pdflib';
+            }
+            if (id.includes('/node_modules/pdfjs-dist/')) {
+              return 'vendor-pdfjs';
+            }
+            if (id.includes('/node_modules/jszip/')) {
+              return 'vendor-jszip';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

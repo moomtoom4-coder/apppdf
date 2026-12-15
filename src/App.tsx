@@ -3,23 +3,53 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { FileImage, FolderCheck, Images, Layers, Minimize2, Moon, Sun } from 'lucide-react';
-import { CompressPdfTab } from './components/CompressPdfTab';
+import { type ComponentType, lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { FileImage, FolderCheck, Images, Layers, Loader2, Minimize2, Moon, Sun } from 'lucide-react';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
-import { MergePdfTab } from './components/MergePdfTab';
-import { NewWorkModal } from './components/NewWorkModal';
-import { PdfToImageTab } from './components/PdfToImageTab';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SavedFilesTab } from './components/SavedFilesTab';
 import { ToastContainer } from './components/ToastContainer';
 import { NewWorkAction, SavedFileRecord, TabId, ToastItem, ToastType } from './types';
+import { preloadPdfEngines } from './utils/pdfUtils';
 import {
   clearAllSavedFileRecords,
   deleteSavedFileRecord,
   getAllSavedFiles,
   saveFileRecord,
 } from './utils/storageDb';
+
+function lazyWithRetry<P extends object>(
+  importer: () => Promise<{ default: ComponentType<P> }>
+) {
+  return lazy(async () => {
+    try {
+      return await importer();
+    } catch (firstErr) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      try {
+        return await importer();
+      } catch {
+        throw firstErr;
+      }
+    }
+  });
+}
+
+const loadPdfToImageTab = () =>
+  import('./components/PdfToImageTab').then((m) => ({ default: m.PdfToImageTab }));
+const loadMergePdfTab = () =>
+  import('./components/MergePdfTab').then((m) => ({ default: m.MergePdfTab }));
+const loadCompressPdfTab = () =>
+  import('./components/CompressPdfTab').then((m) => ({ default: m.CompressPdfTab }));
+const loadSavedFilesTab = () =>
+  import('./components/SavedFilesTab').then((m) => ({ default: m.SavedFilesTab }));
+const loadNewWorkModal = () =>
+  import('./components/NewWorkModal').then((m) => ({ default: m.NewWorkModal }));
+
+const PdfToImageTab = lazyWithRetry(loadPdfToImageTab);
+const MergePdfTab = lazyWithRetry(loadMergePdfTab);
+const CompressPdfTab = lazyWithRetry(loadCompressPdfTab);
+const SavedFilesTab = lazyWithRetry(loadSavedFilesTab);
+const NewWorkModal = lazyWithRetry(loadNewWorkModal);
 
 const NAV_TABS: Array<{ id: TabId; desktopLabel: string; mobileLabel: string }> = [
   { id: 'img2pdf', desktopLabel: 'រូបភាព ➔ PDF', mobileLabel: 'រូប ➔ PDF' },
@@ -31,6 +61,7 @@ const NAV_TABS: Array<{ id: TabId; desktopLabel: string; mobileLabel: string }> 
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('img2pdf');
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set(['img2pdf']));
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [savedFiles, setSavedFiles] = useState<SavedFileRecord[]>([]);
   const [isLoadingSaved, setIsLoadingSaved] = useState<boolean>(true);
@@ -57,6 +88,27 @@ export default function App() {
       // Ignore storage restriction
     }
   }, [isDark]);
+
+  // Quietly warm up heavy PDF engines and tab modules in the background after first paint
+  useEffect(() => {
+    const warmAll = () => {
+      preloadPdfEngines();
+      void loadPdfToImageTab();
+      void loadMergePdfTab();
+      void loadCompressPdfTab();
+      void loadSavedFilesTab();
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(warmAll, { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warmAll, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -121,7 +173,17 @@ export default function App() {
     }
   }, [handleNotify]);
 
+  const markVisited = useCallback((tabId: TabId) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(tabId)) return prev;
+      const next = new Set(prev);
+      next.add(tabId);
+      return next;
+    });
+  }, []);
+
   const handleSwitchTab = (tabId: TabId) => {
+    markVisited(tabId);
     setActiveTab(tabId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -131,30 +193,36 @@ export default function App() {
       setShowNewWorkModal(false);
       if (action === 'img2pdf') {
         setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'reset' }));
+        markVisited('img2pdf');
         setActiveTab('img2pdf');
         handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
       } else if (action === 'scan') {
         setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'scan' }));
+        markVisited('img2pdf');
         setActiveTab('img2pdf');
       } else if (action === 'blank-page') {
         setImg2pdfSignal((prev) => ({ nonce: prev.nonce + 1, mode: 'blank' }));
+        markVisited('img2pdf');
         setActiveTab('img2pdf');
       } else if (action === 'pdf2img') {
         setPdf2imgResetNonce((n) => n + 1);
+        markVisited('pdf2img');
         setActiveTab('pdf2img');
         handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
       } else if (action === 'merge') {
         setMergeResetNonce((n) => n + 1);
+        markVisited('merge');
         setActiveTab('merge');
         handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
       } else if (action === 'compress') {
         setCompressResetNonce((n) => n + 1);
+        markVisited('compress');
         setActiveTab('compress');
         handleNotify('បានចាប់ផ្តើមការងារថ្មី (ឯកសារមុននៅរក្សាទុកដដែល)!', 'info');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [handleNotify]
+    [handleNotify, markVisited]
   );
 
   const renderTabIcon = (tabId: TabId, className: string) => {
@@ -237,55 +305,72 @@ export default function App() {
       {/* Main Studio Workspace */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
         <PWAInstallButton />
-        <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
-          <ImageToPdfTab
-            workSignal={img2pdfSignal}
-            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
-            onNotify={handleNotify}
-            onSaveRecord={handleSaveRecord}
-            onDeleteSavedRecord={handleDeleteSavedRecord}
-          />
-        </div>
-        <div className={activeTab === 'pdf2img' ? 'block' : 'hidden'}>
-          <PdfToImageTab
-            resetNonce={pdf2imgResetNonce}
-            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
-            onNotify={handleNotify}
-            onSaveRecord={handleSaveRecord}
-            onDeleteSavedRecord={handleDeleteSavedRecord}
-          />
-        </div>
-        <div className={activeTab === 'merge' ? 'block' : 'hidden'}>
-          <MergePdfTab
-            resetNonce={mergeResetNonce}
-            savedPdfRecords={savedPdfRecords}
-            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
-            onNotify={handleNotify}
-            onSaveRecord={handleSaveRecord}
-            onDeleteSavedRecord={handleDeleteSavedRecord}
-          />
-        </div>
-        <div className={activeTab === 'compress' ? 'block' : 'hidden'}>
-          <CompressPdfTab
-            resetNonce={compressResetNonce}
-            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
-            onNotify={handleNotify}
-            onSaveRecord={handleSaveRecord}
-            onDeleteSavedRecord={handleDeleteSavedRecord}
-          />
-        </div>
-        <div className={activeTab === 'saved' ? 'block' : 'hidden'}>
-          <SavedFilesTab
-            records={savedFiles}
-            isLoading={isLoadingSaved}
-            onOpenNewWorkModal={() => setShowNewWorkModal(true)}
-            onSaveRecord={handleSaveRecord}
-            onDeleteRecord={handleDeleteSavedRecord}
-            onClearAll={handleClearAllSaved}
-            onSwitchTab={handleSwitchTab}
-            onNotify={handleNotify}
-          />
-        </div>
+        <Suspense
+          fallback={
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
+              <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+              <span>កំពុងផ្ទុកផ្ទាំងការងារ...</span>
+            </div>
+          }
+        >
+          <div className={activeTab === 'img2pdf' ? 'block' : 'hidden'}>
+            <ImageToPdfTab
+              workSignal={img2pdfSignal}
+              onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+              onNotify={handleNotify}
+              onSaveRecord={handleSaveRecord}
+              onDeleteSavedRecord={handleDeleteSavedRecord}
+            />
+          </div>
+          {visitedTabs.has('pdf2img') && (
+            <div className={activeTab === 'pdf2img' ? 'block' : 'hidden'}>
+              <PdfToImageTab
+                resetNonce={pdf2imgResetNonce}
+                onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+                onNotify={handleNotify}
+                onSaveRecord={handleSaveRecord}
+                onDeleteSavedRecord={handleDeleteSavedRecord}
+              />
+            </div>
+          )}
+          {visitedTabs.has('merge') && (
+            <div className={activeTab === 'merge' ? 'block' : 'hidden'}>
+              <MergePdfTab
+                resetNonce={mergeResetNonce}
+                savedPdfRecords={savedPdfRecords}
+                onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+                onNotify={handleNotify}
+                onSaveRecord={handleSaveRecord}
+                onDeleteSavedRecord={handleDeleteSavedRecord}
+              />
+            </div>
+          )}
+          {visitedTabs.has('compress') && (
+            <div className={activeTab === 'compress' ? 'block' : 'hidden'}>
+              <CompressPdfTab
+                resetNonce={compressResetNonce}
+                onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+                onNotify={handleNotify}
+                onSaveRecord={handleSaveRecord}
+                onDeleteSavedRecord={handleDeleteSavedRecord}
+              />
+            </div>
+          )}
+          {visitedTabs.has('saved') && (
+            <div className={activeTab === 'saved' ? 'block' : 'hidden'}>
+              <SavedFilesTab
+                records={savedFiles}
+                isLoading={isLoadingSaved}
+                onOpenNewWorkModal={() => setShowNewWorkModal(true)}
+                onSaveRecord={handleSaveRecord}
+                onDeleteRecord={handleDeleteSavedRecord}
+                onClearAll={handleClearAllSaved}
+                onSwitchTab={handleSwitchTab}
+                onNotify={handleNotify}
+              />
+            </div>
+          )}
+        </Suspense>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -329,10 +414,12 @@ export default function App() {
       </footer>
 
       {showNewWorkModal && (
-        <NewWorkModal
-          onSelectWork={handleSelectNewWork}
-          onClose={() => setShowNewWorkModal(false)}
-        />
+        <Suspense fallback={null}>
+          <NewWorkModal
+            onSelectWork={handleSelectNewWork}
+            onClose={() => setShowNewWorkModal(false)}
+          />
+        </Suspense>
       )}
 
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />

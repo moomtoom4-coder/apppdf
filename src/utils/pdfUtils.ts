@@ -1,12 +1,67 @@
-import { PDFDocument, degrees, rgb } from 'pdf-lib';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ColorTonePreset, MergePageSizeMode } from '../types';
 import { applyToneAndAdjustments } from './scanUtils';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+type PdfLibModule = typeof import('pdf-lib');
+type PdfJsModule = typeof import('pdfjs-dist');
+type JsZipConstructor = typeof import('jszip');
 
-export { pdfjsLib };
+let pdfLibPromise: Promise<PdfLibModule> | null = null;
+let pdfJsPromise: Promise<PdfJsModule> | null = null;
+let jsZipPromise: Promise<JsZipConstructor> | null = null;
+
+export function getPdfLib(): Promise<PdfLibModule> {
+  if (!pdfLibPromise) {
+    pdfLibPromise = import('pdf-lib');
+  }
+  return pdfLibPromise;
+}
+
+export function getPdfJs(): Promise<PdfJsModule> {
+  if (!pdfJsPromise) {
+    pdfJsPromise = Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([pdfjs, worker]) => {
+      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      return pdfjs;
+    });
+  }
+  return pdfJsPromise;
+}
+
+export function getJsZip(): Promise<JsZipConstructor> {
+  if (!jsZipPromise) {
+    jsZipPromise = import('jszip').then((mod) => mod.default);
+  }
+  return jsZipPromise;
+}
+
+export function preloadPdfEngines(): void {
+  void getPdfLib();
+  void getPdfJs();
+}
+
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const current = nextIndex++;
+      if (current >= items.length) break;
+      results[current] = await worker(items[current], current);
+    }
+  };
+
+  const count = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: count }, runWorker));
+  return results;
+}
 
 export function formatBytes(bytes: number, decimals = 2): string {
   if (bytes === 0) return '0 Bytes';
@@ -132,6 +187,7 @@ export async function replacePdfPageWithImage(
   pageNum: number,
   editedBlob: Blob
 ): Promise<Uint8Array> {
+  const { PDFDocument } = await getPdfLib();
   const srcBuffer =
     pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
   const pdfDoc = await PDFDocument.load(srcBuffer);
@@ -251,6 +307,7 @@ export async function mergePdfDocuments(
   pageSizeMode: MergePageSizeMode,
   onProgress?: (currentIndex: number, total: number, fileName: string) => void
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const { PDFDocument } = await getPdfLib();
   const mergedPdf = await PDFDocument.create();
   let totalAddedPages = 0;
 
@@ -260,7 +317,7 @@ export async function mergePdfDocuments(
 
     onProgress?.(i + 1, inputs.length, entry.name);
 
-    let srcDoc: PDFDocument;
+    let srcDoc: Awaited<ReturnType<typeof PDFDocument.load>>;
     try {
       const buffer = await entry.file.arrayBuffer();
       srcDoc = await PDFDocument.load(buffer);
@@ -311,6 +368,7 @@ export async function rotatePdfPage(
   pageNum: number,
   deltaDegrees: 90 | -90 | 180 = 90
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const { PDFDocument, degrees } = await getPdfLib();
   const srcBuffer =
     pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
   const pdfDoc = await PDFDocument.load(srcBuffer);
@@ -328,6 +386,7 @@ export async function deletePdfPage(
   pdfSource: Uint8Array | File,
   pageNum: number
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const { PDFDocument } = await getPdfLib();
   const srcBuffer =
     pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
   const pdfDoc = await PDFDocument.load(srcBuffer);
@@ -345,6 +404,7 @@ export async function insertBlankPageInPdf(
   pdfSource: Uint8Array | File,
   afterPageNum: number
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
+  const { PDFDocument, rgb } = await getPdfLib();
   const srcBuffer =
     pdfSource instanceof File ? await pdfSource.arrayBuffer() : pdfSource.slice().buffer;
   const pdfDoc = await PDFDocument.load(srcBuffer);
