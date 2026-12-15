@@ -35,6 +35,7 @@ import {
 } from '../utils/pdfUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
+import { LoadingFallbackModal } from './LoadingFallbackModal';
 
 const PdfPreviewModal = lazy(() =>
   import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
@@ -66,6 +67,7 @@ export function MergePdfTab({
   const [showSavedPicker, setShowSavedPicker] = useState<boolean>(false);
   const [selectedSavedIds, setSelectedSavedIds] = useState<string[]>([]);
 
+  const [isLoadingFiles, setIsLoadingFiles] = useState<boolean>(false);
   const [isMerging, setIsMerging] = useState<boolean>(false);
   const [statusText, setStatusText] = useState<string>('');
   const [progressPercent, setProgressPercent] = useState<number>(0);
@@ -106,38 +108,43 @@ export function MergePdfTab({
       return;
     }
 
-    const pdfjsLib = await getPdfJs();
-    let failedCount = 0;
+    setIsLoadingFiles(true);
+    try {
+      const pdfjsLib = await getPdfJs();
+      let failedCount = 0;
 
-    const results = await mapWithConcurrency(validPdfs, 4, async (file) => {
-      try {
-        const buffer = await file.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({ data: buffer, disableFontFace: true }).promise;
-        return {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-          file,
-          name: file.name,
-          size: file.size,
-          pageCount: doc.numPages,
-          pageRange: '',
-        } as MergePdfItem;
-      } catch (err) {
-        console.error(`Failed reading PDF ${file.name}:`, err);
-        failedCount++;
-        return null;
+      const results = await mapWithConcurrency(validPdfs, 4, async (file) => {
+        try {
+          const buffer = await file.arrayBuffer();
+          const doc = await pdfjsLib.getDocument({ data: buffer, disableFontFace: true }).promise;
+          return {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+            file,
+            name: file.name,
+            size: file.size,
+            pageCount: doc.numPages,
+            pageRange: '',
+          } as MergePdfItem;
+        } catch (err) {
+          console.error(`Failed reading PDF ${file.name}:`, err);
+          failedCount++;
+          return null;
+        }
+      });
+
+      const loadedItems = results.filter((item): item is MergePdfItem => item !== null);
+
+      if (loadedItems.length > 0) {
+        setPdfItems((prev) => [...prev, ...loadedItems]);
+        setMergedResult(null);
+        onNotify(`បានបញ្ចូលឯកសារ PDF ចំនួន ${loadedItems.length} ឯកសារ`, 'success');
       }
-    });
 
-    const loadedItems = results.filter((item): item is MergePdfItem => item !== null);
-
-    if (loadedItems.length > 0) {
-      setPdfItems((prev) => [...prev, ...loadedItems]);
-      setMergedResult(null);
-      onNotify(`បានបញ្ចូលឯកសារ PDF ចំនួន ${loadedItems.length} ឯកសារ`, 'success');
-    }
-
-    if (failedCount > 0) {
-      onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន (អាចជាប់ពាក្យសម្ងាត់ ឬខូច)!`, 'error');
+      if (failedCount > 0) {
+        onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន (អាចជាប់ពាក្យសម្ងាត់ ឬខូច)!`, 'error');
+      }
+    } finally {
+      setIsLoadingFiles(false);
     }
   };
 
@@ -348,6 +355,17 @@ export function MergePdfTab({
           </button>
         )}
       </div>
+
+      {isLoadingFiles && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/40 px-4 py-3 text-xs sm:text-sm font-semibold text-teal-800 dark:text-teal-200"
+        >
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>សូមរង់ចាំបន្តិច... កំពុងផ្ទុកឯកសារ PDF</span>
+        </div>
+      )}
 
       {/* Multi-Select Picker from Saved PDFs */}
       {showSavedPicker && savedPdfRecords.length > 0 && (
@@ -762,7 +780,7 @@ export function MergePdfTab({
               {isMerging ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>កំពុងផ្តុំឯកសារ PDF...</span>
+                  <span>សូមរង់ចាំបន្តិច... កំពុងផ្តុំឯកសារ PDF</span>
                 </>
               ) : (
                 <>
@@ -775,7 +793,7 @@ export function MergePdfTab({
         </div>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<LoadingFallbackModal />}>
       {activePreviewItem && previewState && (
         <PdfPreviewModal
           pdfSource={activePreviewItem.file}

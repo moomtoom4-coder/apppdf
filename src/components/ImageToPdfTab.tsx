@@ -41,6 +41,7 @@ import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
 import type { PreviewGalleryItem } from './FullscreenPreviewModal';
 import type { EditedImageOutput } from './ImageEditorModal';
+import { LoadingFallbackModal } from './LoadingFallbackModal';
 
 const DocumentScanModal = lazy(() =>
   import('./DocumentScanModal').then((m) => ({ default: m.DocumentScanModal }))
@@ -766,7 +767,7 @@ export function ImageToPdfTab({
               {isConverting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>កំពុងបង្កើត PDF...</span>
+                  <span>សូមរង់ចាំបន្តិច... កំពុងបង្កើត PDF</span>
                 </>
               ) : (
                 <>
@@ -779,7 +780,7 @@ export function ImageToPdfTab({
         </div>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<LoadingFallbackModal />}>
         {previewIndex !== null && images[previewIndex] && (
         <FullscreenPreviewModal
           items={galleryItems}

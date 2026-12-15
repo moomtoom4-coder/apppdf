@@ -7,6 +7,7 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Loader2,
   Share2,
   Trash2,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import { SavedFileRecord, SavedFileSource, TabId, ToastType } from '../types';
 import { formatBytes, triggerFileDownload } from '../utils/pdfUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import type { PreviewGalleryItem } from './FullscreenPreviewModal';
+import { LoadingFallbackModal } from './LoadingFallbackModal';
 
 const FullscreenPreviewModal = lazy(() =>
   import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
@@ -232,8 +234,9 @@ export function SavedFilesTab({
       )}
 
       {isLoading && (
-        <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-          កំពុងផ្ទុកឯកសារដែលបានរក្សាទុក...
+        <div className="py-12 flex flex-col items-center justify-center gap-2.5 text-sm font-medium text-slate-500 dark:text-slate-400">
+          <Loader2 className="w-6 h-6 animate-spin text-blue-600 dark:text-blue-400" />
+          <span>សូមរង់ចាំបន្តិច... កំពុងផ្ទុកឯកសារដែលបានរក្សាទុក</span>
         </div>
       )}
 
@@ -373,7 +376,7 @@ export function SavedFilesTab({
         </div>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<LoadingFallbackModal />}>
       {previewPdfRecord && (
         <PdfPreviewModal
           pdfSource={previewPdfRecord.bytes}

@@ -26,8 +26,6 @@
     <noscript>
       <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Kantumruy+Pro:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
     </noscript>
-  </head>
-  <body>
     <script>
       (function () {
         try {
@@ -39,7 +37,22 @@
         } catch (e) {}
       })();
     </script>
-    <div id="root"></div>
+  </head>
+  <body>
+    <div id="root">
+      <div
+        role="status"
+        aria-live="polite"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:'Kantumruy Pro',system-ui,sans-serif;padding:24px;text-align:center;"
+      >
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-6.219-8.56">
+            <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite" />
+          </path>
+        </svg>
+        <p style="margin:0;font-size:15px;font-weight:600;color:#475569;">សូមរង់ចាំបន្តិច...</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

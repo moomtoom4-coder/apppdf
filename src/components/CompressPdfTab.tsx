@@ -37,6 +37,7 @@ import {
 import { applyToneAndAdjustments, COLOR_TONE_OPTIONS } from '../utils/scanUtils';
 import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
+import { LoadingFallbackModal } from './LoadingFallbackModal';
 
 const PdfPreviewModal = lazy(() =>
   import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
@@ -100,6 +101,7 @@ export function CompressPdfTab({
   const [level, setLevel] = useState<CompressLevel>('medium');
   const [pageRotation, setPageRotation] = useState<0 | 90 | 180 | 270>(0);
   const [toneFilter, setToneFilter] = useState<ColorTonePreset>('normal');
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [progressPercent, setProgressPercent] = useState(0);
@@ -137,43 +139,48 @@ export function CompressPdfTab({
       return;
     }
 
-    const pdfjsLib = await getPdfJs();
-    let failedCount = 0;
+    setIsLoadingFiles(true);
+    try {
+      const pdfjsLib = await getPdfJs();
+      let failedCount = 0;
 
-    const loadedList = await mapWithConcurrency(validPdfs, 4, async (file) => {
-      try {
-        const arrayBuffer = await file.arrayBuffer();
-        const loadedDoc = await pdfjsLib.getDocument({
-          data: arrayBuffer,
-          disableFontFace: true,
-        }).promise;
-        return {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-          file,
-          pageCount: loadedDoc.numPages,
-        } as SelectedCompressItem;
-      } catch (error) {
-        console.error(`Failed loading PDF ${file.name}:`, error);
-        failedCount++;
-        return null;
+      const loadedList = await mapWithConcurrency(validPdfs, 4, async (file) => {
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const loadedDoc = await pdfjsLib.getDocument({
+            data: arrayBuffer,
+            disableFontFace: true,
+          }).promise;
+          return {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+            file,
+            pageCount: loadedDoc.numPages,
+          } as SelectedCompressItem;
+        } catch (error) {
+          console.error(`Failed loading PDF ${file.name}:`, error);
+          failedCount++;
+          return null;
+        }
+      });
+
+      const loaded = loadedList.filter((item): item is SelectedCompressItem => item !== null);
+
+      if (failedCount > 0) {
+        onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន!`, 'error');
       }
-    });
 
-    const loaded = loadedList.filter((item): item is SelectedCompressItem => item !== null);
-
-    if (failedCount > 0) {
-      onNotify(`មានឯកសារ ${failedCount} មិនអាចអានបាន!`, 'error');
-    }
-
-    if (loaded.length > 0) {
-      setSelectedFiles((prev) => (replace ? loaded : [...prev, ...loaded]));
-      setResults([]);
-      setProgressPercent(0);
-      if (replace) {
-        setPageRotation(0);
-        setToneFilter('normal');
+      if (loaded.length > 0) {
+        setSelectedFiles((prev) => (replace ? loaded : [...prev, ...loaded]));
+        setResults([]);
+        setProgressPercent(0);
+        if (replace) {
+          setPageRotation(0);
+          setToneFilter('normal');
+        }
+        onNotify(`បានបញ្ចូលឯកសារ PDF ចំនួន ${loaded.length} ឯកសារ`, 'success');
       }
-      onNotify(`បានបញ្ចូលឯកសារ PDF ចំនួន ${loaded.length} ឯកសារ`, 'success');
+    } finally {
+      setIsLoadingFiles(false);
     }
   };
 
@@ -411,6 +418,17 @@ export function CompressPdfTab({
             <FilePlus2 className="w-4 h-4 shrink-0" />
             <span>បង្កើត ការងារថ្មី</span>
           </button>
+        </div>
+      )}
+
+      {isLoadingFiles && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200"
+        >
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>សូមរង់ចាំបន្តិច... កំពុងផ្ទុកឯកសារ PDF</span>
         </div>
       )}
 
@@ -731,7 +749,7 @@ export function CompressPdfTab({
               {isCompressing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>កំពុងបង្រួមទំហំ PDF...</span>
+                  <span>សូមរង់ចាំបន្តិច... កំពុងបង្រួមទំហំ PDF</span>
                 </>
               ) : (
                 <>
@@ -748,7 +766,7 @@ export function CompressPdfTab({
         </div>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<LoadingFallbackModal />}>
       {previewOriginalItem && previewTarget?.kind === 'original' && (
         <PdfPreviewModal
           pdfSource={previewOriginalItem.file}

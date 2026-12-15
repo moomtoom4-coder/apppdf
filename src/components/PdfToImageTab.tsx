@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FileText,
   LayoutGrid,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCw,
@@ -33,6 +34,7 @@ import { buildFileFromData, shareFilesNative } from '../utils/shareUtils';
 import { DropZone } from './DropZone';
 import type { PreviewGalleryItem } from './FullscreenPreviewModal';
 import type { EditedImageOutput } from './ImageEditorModal';
+import { LoadingFallbackModal } from './LoadingFallbackModal';
 
 const FullscreenPreviewModal = lazy(() =>
   import('./FullscreenPreviewModal').then((m) => ({ default: m.FullscreenPreviewModal }))
@@ -75,6 +77,7 @@ export function PdfToImageTab({
   const [imgFormat, setImgFormat] = useState<'image/jpeg' | 'image/png'>('image/png');
   const [imgScale, setImgScale] = useState<number>(4.0);
   const [tonePreset, setTonePreset] = useState<ColorTonePreset>('normal');
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number }>({
     current: 0,
@@ -258,42 +261,48 @@ export function PdfToImageTab({
       return;
     }
 
-    const pdfjsLib = await getPdfJs();
-    let failedCount = 0;
+    setIsLoadingFiles(true);
+    try {
+      const pdfjsLib = await getPdfJs();
+      let failedCount = 0;
 
-    const results = await mapWithConcurrency(validFiles, 4, async (file) => {
-      try {
-        const arrayBuffer = await file.arrayBuffer();
-        const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        return {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-          file,
-          doc: loadedDoc,
-          name: file.name,
-          size: file.size,
-          pageCount: loadedDoc.numPages,
-        } as LoadedPdfEntry;
-      } catch (error) {
-        console.error(`Failed loading PDF ${file.name}:`, error);
-        failedCount++;
-        return null;
+      const results = await mapWithConcurrency(validFiles, 4, async (file) => {
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const loadedDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          return {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+            file,
+            doc: loadedDoc,
+            name: file.name,
+            size: file.size,
+            pageCount: loadedDoc.numPages,
+          } as LoadedPdfEntry;
+        } catch (error) {
+          console.error(`Failed loading PDF ${file.name}:`, error);
+          failedCount++;
+          return null;
+        }
+      });
+
+      const newEntries = results.filter((item): item is LoadedPdfEntry => item !== null);
+
+      if (failedCount > 0) {
+        onNotify(
+          `មានឯកសារ ${failedCount} មិនអាចអានបាន (អាចជាប់លេខសម្ងាត់ ឬខូច)!`,
+          'error'
+        );
       }
-    });
 
-    const newEntries = results.filter((item): item is LoadedPdfEntry => item !== null);
+      if (newEntries.length === 0) return;
 
-    if (failedCount > 0) {
-      onNotify(
-        `មានឯកសារ ${failedCount} មិនអាចអានបាន (អាចជាប់លេខសម្ងាត់ ឬខូច)!`,
-        'error'
-      );
+      const nextEntries = append ? [...loadedPdfs, ...newEntries] : newEntries;
+      setLoadedPdfs(nextEntries);
+      setIsLoadingFiles(false);
+      await renderAllPdfs(nextEntries, imgFormat, imgScale, tonePreset);
+    } finally {
+      setIsLoadingFiles(false);
     }
-
-    if (newEntries.length === 0) return;
-
-    const nextEntries = append ? [...loadedPdfs, ...newEntries] : newEntries;
-    setLoadedPdfs(nextEntries);
-    await renderAllPdfs(nextEntries, imgFormat, imgScale, tonePreset);
   };
 
   const handleRerender = () => {
@@ -529,6 +538,17 @@ export function PdfToImageTab({
         </div>
       )}
 
+      {isLoadingFiles && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/40 px-4 py-3 text-xs sm:text-sm font-semibold text-indigo-800 dark:text-indigo-200"
+        >
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>សូមរង់ចាំបន្តិច... កំពុងផ្ទុកឯកសារ PDF</span>
+        </div>
+      )}
+
       {loadedPdfs.length > 0 && (
         <div className="mt-7 pt-7 border-t border-slate-200 dark:border-slate-800 space-y-5">
           {/* Loaded PDFs List + Format Settings */}
@@ -676,7 +696,7 @@ export function PdfToImageTab({
           {isRendering && (
             <div className="space-y-2">
               <div className="flex justify-between text-xs font-medium text-slate-600 dark:text-slate-400 tabular-nums">
-                <span>កំពុងដំណើរការបំប្លែងទំព័រ...</span>
+                <span>សូមរង់ចាំបន្តិច... កំពុងដំណើរការបំប្លែងទំព័រ</span>
                 <span>
                   {progressPercent}% ({progress.current}/{progress.total})
                 </span>
@@ -873,7 +893,7 @@ export function PdfToImageTab({
         </div>
       )}
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<LoadingFallbackModal />}>
       {organizingEntry && (
         <PdfPreviewModal
           pdfSource={organizingEntry.file}

@@ -6,6 +6,7 @@
 import { type ComponentType, lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { FileImage, FolderCheck, Images, Layers, Loader2, Minimize2, Moon, Sun } from 'lucide-react';
 import { ImageToPdfTab } from './components/ImageToPdfTab';
+import { LoadingFallbackModal } from './components/LoadingFallbackModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer } from './components/ToastContainer';
 import { NewWorkAction, SavedFileRecord, TabId, ToastItem, ToastType } from './types';
@@ -307,9 +308,9 @@ export default function App() {
         <PWAInstallButton />
         <Suspense
           fallback={
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
-              <span>កំពុងផ្ទុកផ្ទាំងការងារ...</span>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 flex flex-col items-center justify-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
+              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+              <span>សូមរង់ចាំបន្តិច...</span>
             </div>
           }
         >
@@ -414,7 +415,7 @@ export default function App() {
       </footer>
 
       {showNewWorkModal && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingFallbackModal />}>
           <NewWorkModal
             onSelectWork={handleSelectNewWork}
             onClose={() => setShowNewWorkModal(false)}

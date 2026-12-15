@@ -471,9 +471,13 @@ export function PdfPreviewModal({
             )}
 
             {isLoading || isMutating ? (
-              <div className="flex flex-col items-center gap-2 text-slate-300 text-sm">
+              <div className="flex flex-col items-center gap-2 text-slate-300 text-sm text-center">
                 <Loader2 className="w-7 h-7 animate-spin" />
-                <span>{isMutating ? 'កំពុងកែប្រែទំព័រ PDF...' : 'កំពុងផ្ទុកទំព័រ PDF...'}</span>
+                <span>
+                  {isMutating
+                    ? 'សូមរង់ចាំបន្តិច... កំពុងកែប្រែទំព័រ PDF'
+                    : 'សូមរង់ចាំបន្តិច... កំពុងផ្ទុកទំព័រ PDF'}
+                </span>
               </div>
             ) : (
               pageUrl && (
@@ -542,7 +546,7 @@ export function PdfPreviewModal({
               {isMutating ? (
                 <div className="py-16 flex flex-col items-center gap-2 text-slate-300 text-sm">
                   <Loader2 className="w-7 h-7 animate-spin" />
-                  <span>កំពុងកែប្រែទំព័រ PDF...</span>
+                  <span>សូមរង់ចាំបន្តិច... កំពុងកែប្រែទំព័រ PDF</span>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
@@ -596,7 +600,10 @@ export function PdfPreviewModal({
                               className="max-w-full max-h-full object-contain rounded"
                             />
                           ) : (
-                            <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+                            <div className="flex flex-col items-center gap-1.5 text-slate-400">
+                              <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+                              <span className="text-[11px]">សូមរង់ចាំបន្តិច...</span>
+                            </div>
                           )}
                         </button>
 
